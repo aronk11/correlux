@@ -274,3 +274,21 @@ func TestNamespaceLabelsSurviveAFailedReadAndAreNotAskedEveryTick(t *testing.T) 
 		t.Errorf("a failed read must not empty every application's team: %+v", got)
 	}
 }
+
+func TestARefreshForgetsWhatWasRememberedAboutTheCluster(t *testing.T) {
+	cs, other := fake.NewSimpleClientset(), fake.NewSimpleClientset()
+	namespaceCache.Store(namespaceKey{cs, "shop"}, namespaceEntry{at: time.Now()})
+	namespaceCache.Store(namespaceKey{other, "shop"}, namespaceEntry{at: time.Now()})
+	markAbsent(absentKey{cs, "Rollout", "shop"})
+
+	Forget(cs)
+	if _, ok := namespaceCache.Load(namespaceKey{cs, "shop"}); ok {
+		t.Error("the namespace labels of the refreshed cluster must be read again")
+	}
+	if kindAbsent(absentKey{cs, "Rollout", "shop"}) {
+		t.Error("so must whether it serves Rollouts")
+	}
+	if _, ok := namespaceCache.Load(namespaceKey{other, "shop"}); !ok {
+		t.Error("another cluster's answers are its own")
+	}
+}

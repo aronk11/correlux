@@ -89,3 +89,22 @@ func readNamespaces(ctx context.Context, cs kubernetes.Interface, opts Options) 
 	}
 	return out, nil
 }
+
+// Forget drops everything remembered about one cluster: its namespaces'
+// labels and the kinds it said it does not serve. It is what a refresh the
+// user asked for does first — "read it again" must not be answered from a
+// minute ago.
+func Forget(cs kubernetes.Interface) {
+	namespaceCache.Range(func(key, _ any) bool {
+		if k, ok := key.(namespaceKey); ok && k.cs == cs {
+			namespaceCache.Delete(key)
+		}
+		return true
+	})
+	routesAbsent.Range(func(key, _ any) bool {
+		if k, ok := key.(absentKey); ok && k.cs == cs {
+			routesAbsent.Delete(key)
+		}
+		return true
+	})
+}
