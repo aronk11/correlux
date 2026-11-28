@@ -104,6 +104,15 @@ func (a *Application) evaluate() {
 			a.Leftover++
 			continue
 		}
+		if !p.DeletingSince.IsZero() && replicated {
+			// On its way out because something asked it to go: a rollout, a
+			// scale-down, a drain. Whether its replacement arrived is what
+			// the replica counts say. Counting the leaving pod as an unready
+			// one turned every application yellow for the grace period of
+			// every rollout. One that never finishes leaving is a finding
+			// (stuckTerminating), not a health state.
+			continue
+		}
 		running++
 		if !p.Ready {
 			notReady++

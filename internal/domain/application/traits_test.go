@@ -485,3 +485,17 @@ func TestAConfiguredLabelNamesTheApplicationBeforeTheInstanceLabel(t *testing.T)
 		t.Errorf("signal = %v, want the configured label", got)
 	}
 }
+
+func TestAPodLeavingOnPurposeDoesNotDegradeItsApplication(t *testing.T) {
+	leaving := pod(false, "Running", "Terminating", 0)
+	leaving.DeletingSince = time.Date(2026, 9, 1, 12, 0, 30, 0, time.UTC)
+	a := app(replicaSet(2, 2), pod(true, "Running", "", 0), pod(true, "Running", "", 0), leaving)
+	if a.Health != Healthy {
+		t.Errorf("health = %v (%s): both replicas are ready and the third pod was asked to go", a.Health, a.Summary)
+	}
+	// Without a controller there is no replacement to count on.
+	bare := app(nil, leaving)
+	if bare.Health == Healthy {
+		t.Error("a bare pod being deleted is not a healthy application")
+	}
+}
