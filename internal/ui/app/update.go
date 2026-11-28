@@ -287,6 +287,7 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 	case evidenceLoadedMsg:
 		if m.evidence.Accepts(msg.gen) {
 			m.evidenceLoading = false
+			m.evidenceReadAt = time.Now()
 		}
 		if msg.err != nil {
 			m.evidence.Fail(msg.gen, msg.err)
@@ -464,6 +465,40 @@ func (m *Model) autoReloadPanes() []tea.Cmd {
 	return cmds
 }
 
+// How old the evidence may grow while findings drawn from it are on screen.
+//
+// The applications are reloaded every tick and the evidence behind their
+// findings used not to be reloaded at all outside the WHY view. After an hour
+// on the dashboard the pods were a second old and the endpoints, events,
+// nodes and delivery state an hour old, and every finding, every health badge
+// folded from one, every "depends on postgres, which is down" was a statement
+// about a cluster that no longer existed. The evidence is still not read on
+// every tick (ADR 18): it is kept no staler than these bounds, and only once
+// somebody has asked for it.
+const (
+	evidenceAgeOpen      = 10 * time.Second // an application is open: its events and findings are being read
+	evidenceAgeDashboard = 30 * time.Second // the dashboard: findings fold into health and the detail column
+)
+
+// evidenceDue reports whether the evidence should be read again on this tick.
+func (m *Model) evidenceDue() bool {
+	if m.evidenceLoading {
+		return false
+	}
+	switch m.view {
+	case viewWhy:
+		// The explanation is being read: it follows the cluster tick by tick.
+		return true
+	case viewApplication:
+		return m.evidence.State() != async.Idle && time.Since(m.evidenceReadAt) >= evidenceAgeOpen
+	case viewApplications:
+		// Never loaded, never reloaded: a dashboard nobody asked "why" on
+		// stays as cheap as it always was.
+		return m.evidence.State() != async.Idle && time.Since(m.evidenceReadAt) >= evidenceAgeDashboard
+	}
+	return false
+}
+
 // autoReload refetches what the current view is showing, and only that. The
 // resource catalog and the namespace list do not change on the timescale of a
 // refresh interval, and re-discovering every API group every ten seconds would
@@ -475,8 +510,7 @@ func (m *Model) autoReload() []tea.Cmd {
 			return nil
 		}
 		cmds := []tea.Cmd{m.loadApplications()}
-		// The explanation is only worth refreshing where it is being read.
-		if m.view == viewWhy && !m.evidenceLoading {
+		if m.evidenceDue() {
 			cmds = append(cmds, m.loadEvidence())
 		}
 		return cmds

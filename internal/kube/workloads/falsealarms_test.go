@@ -5,13 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/aronk11/correlux/internal/domain/application"
 )
@@ -218,5 +221,56 @@ func TestARefusedOptionalKindIsTreatedAsAbsent(t *testing.T) {
 	}
 	if optionalRefused(apierrors.NewInternalError(errors.New("boom"))) {
 		t.Error("a real failure is still a failure")
+	}
+}
+
+func TestAnAbsentKindIsBelievedForAWhileAndThenAskedAgain(t *testing.T) {
+	key := absentKey{fake.NewSimpleClientset(), "HTTPRoute"}
+	if kindAbsent(key) {
+		t.Fatal("nothing was asked yet")
+	}
+	markAbsent(key)
+	if !kindAbsent(key) {
+		t.Error("a fresh answer is believed, or every refresh would ask again")
+	}
+	routesAbsent.Store(key, time.Now().Add(-absentFor-time.Second))
+	if kindAbsent(key) {
+		t.Error("an old answer is asked again: the Gateway API may have been installed since")
+	}
+	if optionalRefused(apierrors.NewUnauthorized("token expired")) {
+		t.Error("an expired token says nothing about whether the kind exists")
+	}
+}
+
+func TestNamespaceLabelsSurviveAFailedReadAndAreNotAskedEveryTick(t *testing.T) {
+	cs := fake.NewSimpleClientset(&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "shop", Labels: map[string]string{"team": "web"}}})
+	reads, fail := 0, false
+	cs.PrependReactor("get", "namespaces", func(k8stesting.Action) (bool, runtime.Object, error) {
+		reads++
+		if fail {
+			return true, nil, errors.New("the API server timed out")
+		}
+		return false, nil, nil
+	})
+	opts := Options{Namespace: "shop"}
+	ctx := context.Background()
+
+	if got := namespaceLabels(ctx, cs, opts); len(got) != 1 || got[0].Labels["team"] != "web" {
+		t.Fatalf("first read = %+v", got)
+	}
+	namespaceLabels(ctx, cs, opts)
+	if reads != 1 {
+		t.Errorf("%d reads for two ticks within a minute, want 1", reads)
+	}
+
+	// The answer has aged and the next read fails: the labels stay.
+	key := namespaceKey{cs, "shop"}
+	entry, _ := namespaceCache.Load(key)
+	old := entry.(namespaceEntry)
+	old.at = time.Now().Add(-2 * namespaceTTL)
+	namespaceCache.Store(key, old)
+	fail = true
+	if got := namespaceLabels(ctx, cs, opts); len(got) != 1 || got[0].Labels["team"] != "web" {
+		t.Errorf("a failed read must not empty every application's team: %+v", got)
 	}
 }

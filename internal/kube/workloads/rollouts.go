@@ -21,7 +21,7 @@ func collectRollouts(ctx context.Context, g *group, cs kubernetes.Interface, opt
 		return
 	}
 	key := absentKey{cs, "Rollout"}
-	if _, absent := routesAbsent.Load(key); absent {
+	if kindAbsent(key) {
 		return
 	}
 	g.run("Rollout", func() (bool, error) {
@@ -48,7 +48,7 @@ func collectRollouts(ctx context.Context, g *group, cs kubernetes.Interface, opt
 			return list.Metadata.Continue, nil
 		})
 		if err == nil && !served {
-			routesAbsent.Store(key, struct{}{})
+			markAbsent(key)
 		}
 		return truncated, err
 	})

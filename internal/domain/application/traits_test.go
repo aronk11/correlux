@@ -366,3 +366,58 @@ func TestImagesAreRecognisedByProjectWhenTheLastSegmentOnlyNamesAPart(t *testing
 		}
 	}
 }
+
+func TestTheVersionIsWhatThePodsRunNotWhatAStaleLabelSays(t *testing.T) {
+	build := func(label, image string) Traits {
+		labels := map[string]string{"app": "api"}
+		if label != "" {
+			labels["app.kubernetes.io/version"] = label
+		}
+		dep := meta("Deployment", "api", labels)
+		s := Snapshot{Workloads: []Workload{{Meta: dep, Desired: 1, Ready: 1, Replicated: true}}}
+		if image != "" {
+			s.Pods = []Pod{{Meta: meta("Pod", "api-0", map[string]string{"app": "api"}), Phase: "Running", Ready: true,
+				Containers: []Container{{Name: "api", Image: image}}}}
+		}
+		return find(t, Group(s), "api").Traits
+	}
+	cases := []struct {
+		name, label, image string
+		version, stale     string
+	}{
+		{"the label was never bumped", "1.0.0", "registry/api:1.9.2", "1.9.2", "1.0.0"},
+		{"they agree", "1.9.2", "registry/api:v1.9.2", "v1.9.2", ""},
+		{"a build suffix is the same version", "1.9.2", "registry/api:1.9.2-alpine", "1.9.2-alpine", ""},
+		{"latest says nothing, the label does", "2.4.1", "registry/api:latest", "2.4.1", ""},
+		{"a commit hash says nothing a person reads", "2.4.1", "registry/api:sha-3f9c2ab", "2.4.1", ""},
+		{"a digest likewise", "2.4.1", "registry/api@sha256:0123456789abcdef", "2.4.1", ""},
+		{"no label", "", "registry/api:1.9.2", "1.9.2", ""},
+		{"nothing running", "1.0.0", "", "1.0.0", ""},
+		{"a date is a version", "1.0", "registry/api:20261101", "20261101", "1.0"},
+	}
+	for _, c := range cases {
+		got := build(c.label, c.image)
+		if got.Version != c.version || got.VersionLabel != c.stale {
+			t.Errorf("%s: version %q (label %q), want %q (label %q)", c.name, got.Version, got.VersionLabel, c.version, c.stale)
+		}
+	}
+}
+
+func TestAReleaseOfSeveralComponentsDoesNotPickOneVersionAtRandom(t *testing.T) {
+	workload := func(name, version string) Workload {
+		return Workload{Meta: meta("Deployment", name, map[string]string{
+			"app.kubernetes.io/instance": "stack", "app.kubernetes.io/version": version}), Desired: 1, Ready: 1, Replicated: true}
+	}
+	oldRun := Workload{Meta: meta("Job", "stack-hook-1", map[string]string{
+		"app.kubernetes.io/instance": "stack", "app.kubernetes.io/version": "0.1"})}
+	oldRun.Owners = []OwnerRef{{Kind: "CronJob", Name: "stack-hook", Controller: true}}
+
+	two := find(t, Group(Snapshot{Workloads: []Workload{workload("grafana", "11.2"), workload("operator", "0.77"), oldRun}}), "stack")
+	if two.Traits.Version != "0.77, 11.2" {
+		t.Errorf("version = %q, want both components and not last night's Job", two.Traits.Version)
+	}
+	many := find(t, Group(Snapshot{Workloads: []Workload{workload("a", "1"), workload("b", "2"), workload("c", "3")}}), "stack")
+	if many.Traits.Version != "mixed" {
+		t.Errorf("version = %q, want mixed", many.Traits.Version)
+	}
+}
