@@ -43,11 +43,11 @@ const absentFor = 5 * time.Minute
 
 // kindAbsent reports whether a cluster recently said it does not serve a kind.
 func kindAbsent(key absentKey) bool {
-	at, ok := routesAbsent.Load(key)
+	stored, ok := routesAbsent.Load(key)
 	if !ok {
 		return false
 	}
-	if time.Since(at.(time.Time)) < absentFor {
+	if at, ok := stored.(time.Time); ok && time.Since(at) < absentFor {
 		return true
 	}
 	routesAbsent.Delete(key)

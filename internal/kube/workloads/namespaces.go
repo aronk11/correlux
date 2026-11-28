@@ -40,9 +40,11 @@ func namespaceLabels(ctx context.Context, cs kubernetes.Interface, opts Options)
 	key := namespaceKey{cs, opts.Namespace}
 	var previous namespaceEntry
 	if cached, ok := namespaceCache.Load(key); ok {
-		previous = cached.(namespaceEntry)
-		if time.Since(previous.at) < namespaceTTL {
-			return previous.metas
+		if entry, ok := cached.(namespaceEntry); ok {
+			previous = entry
+			if time.Since(previous.at) < namespaceTTL {
+				return previous.metas
+			}
 		}
 	}
 
