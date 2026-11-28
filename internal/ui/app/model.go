@@ -227,8 +227,11 @@ type Model struct {
 	// top of one that has not answered yet.
 	appsLoading     bool
 	evidenceLoading bool
-	clusterLoading  bool
-	usageLoading    bool
+	// evidenceReadAt is when the evidence last came back, successfully or
+	// not, which is what its freshness is measured from.
+	evidenceReadAt time.Time
+	clusterLoading bool
+	usageLoading   bool
 
 	// In-flight work, cancelled when it becomes irrelevant.
 	cancelCluster    context.CancelFunc

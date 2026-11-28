@@ -3,6 +3,7 @@ package workloads
 import (
 	"context"
 	"sync"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -30,7 +31,30 @@ var routeKinds = []struct {
 // API for its routes twice a second, for a 404 each time, is the kind of
 // noise in an API server's audit log that gets a tool uninstalled. The cost
 // is that a Gateway API installed mid-session is seen after a restart.
-var routesAbsent sync.Map // kubernetes.Interface + kind → struct{}
+var routesAbsent sync.Map // absentKey → time.Time of the answer
+
+// absentFor is how long "not here" is believed. For ever was wrong in two
+// ways that only show after hours: a Gateway API or Argo Rollouts installed
+// while Correlux was open never appeared, and one refusal during a token
+// refresh removed every Rollout — and with it the replica counts of the
+// applications they run — until the next restart. A few minutes keeps the
+// audit log quiet and lets the screen catch up with the cluster.
+const absentFor = 5 * time.Minute
+
+// kindAbsent reports whether a cluster recently said it does not serve a kind.
+func kindAbsent(key absentKey) bool {
+	at, ok := routesAbsent.Load(key)
+	if !ok {
+		return false
+	}
+	if time.Since(at.(time.Time)) < absentFor {
+		return true
+	}
+	routesAbsent.Delete(key)
+	return false
+}
+
+func markAbsent(key absentKey) { routesAbsent.Store(key, time.Now()) }
 
 // optionalRefused reports a refusal to read one of the optional kinds.
 //
@@ -42,8 +66,11 @@ var routesAbsent sync.Map // kubernetes.Interface + kind → struct{}
 // and asked again on every refresh. A role that covers the Deployments and
 // leaves the routes out loses the routes, quietly, like any other optional
 // read.
+//
+// Only a refusal counts. An expired token (401) says nothing about the kind,
+// and is an error like any other.
 func optionalRefused(err error) bool {
-	return apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err)
+	return apierrors.IsForbidden(err)
 }
 
 type absentKey struct {
@@ -58,7 +85,7 @@ func collectRoutes(ctx context.Context, g *group, cs kubernetes.Interface, opts 
 	}
 	for _, rk := range routeKinds {
 		key := absentKey{cs, rk.kind}
-		if _, absent := routesAbsent.Load(key); absent {
+		if kindAbsent(key) {
 			continue
 		}
 		g.run(rk.kind, func() (bool, error) {
@@ -89,7 +116,7 @@ func collectRoutes(ctx context.Context, g *group, cs kubernetes.Interface, opts 
 					return truncated, err
 				}
 			}
-			routesAbsent.Store(key, struct{}{})
+			markAbsent(key)
 			return false, nil
 		})
 	}

@@ -22,10 +22,15 @@ type Traits struct {
 	// Components are the distinct app.kubernetes.io/component values of the
 	// workloads, sorted: "controller, webhook".
 	Components []string
-	// Version is the version label, or failing that the image tag the pods
-	// run. Two values mean two versions are running at once, which is what a
-	// rollout in progress looks like.
+	// Version is what is running: the image tag of the pods' main container,
+	// or the version label where the tag says nothing ("latest", a digest, a
+	// commit hash) or there are no pods to ask. Two values mean two versions
+	// are running at once, which is what a rollout in progress looks like.
 	Version string
+	// VersionLabel is the version label when it disagrees with what the pods
+	// run. A label is written once and an image is bumped every release, so
+	// the two drift apart, and the label is the one that is wrong.
+	VersionLabel string
 	// Team is who owns it, Environment where it sits in the path to
 	// production. Both come from labels organisations name differently, so a
 	// handful of common spellings are read.
@@ -107,7 +112,6 @@ func (a *Application) readTraits(custom Labels, namespace Meta) {
 
 	t := Traits{
 		System:      firstLabel(metas, systems),
-		Version:     firstLabel(metas, versionLabels),
 		Team:        firstLabel(metas, teams),
 		Environment: firstLabel(metas, environments),
 		Runbook:     firstAnnotation(metas, annotationRunbook),
@@ -136,9 +140,7 @@ func (a *Application) readTraits(custom Labels, namespace Meta) {
 	if t.System == "" {
 		t.System = firstLabel(inherit, systems)
 	}
-	if t.Version == "" {
-		t.Version = imageVersion(a.Pods)
-	}
+	t.Version, t.VersionLabel = version(labelVersion(a.Workloads, a.Pods), imageVersion(a.Pods))
 
 	seen := map[string]bool{}
 	for i := range a.Workloads {
@@ -176,6 +178,131 @@ func firstAnnotation(metas []Meta, key string) string {
 		}
 	}
 	return ""
+}
+
+// labelVersion reads the version label. Workloads are asked first, and all of
+// them: a release of several components can carry several versions, and
+// printing whichever sorts first as "the" version was a coin toss. A
+// CronJob's old Jobs are not asked — they carry the version of the night
+// they ran.
+func labelVersion(workloads []Workload, pods []Pod) string {
+	var values []string
+	seen := map[string]bool{}
+	add := func(m Meta) {
+		for _, key := range versionLabels {
+			if v := strings.TrimSpace(m.Labels[key]); v != "" {
+				if !seen[v] {
+					seen[v] = true
+					values = append(values, v)
+				}
+				return
+			}
+		}
+	}
+	for i := range workloads {
+		if workloads[i].Kind == "Job" {
+			if owner, ok := workloads[i].Controller(); ok && owner.Kind == "CronJob" {
+				continue
+			}
+		}
+		add(workloads[i].Meta)
+	}
+	if len(values) == 0 {
+		for i := range pods {
+			if !pods[i].Terminal() && !pods[i].Failed() {
+				add(pods[i].Meta)
+			}
+		}
+	}
+	return joinVersions(values)
+}
+
+func joinVersions(values []string) string {
+	sort.Strings(values)
+	switch len(values) {
+	case 0:
+		return ""
+	case 1:
+		return values[0]
+	case 2:
+		return values[0] + ", " + values[1]
+	default:
+		return "mixed"
+	}
+}
+
+// version decides between what the label says and what the pods run, and
+// returns the label as well when the two disagree.
+//
+// The image wins when its tag is a version. The label wins when the tag is
+// not one — "latest", a digest or a commit hash name a build, and "2.4.1" is
+// what a person wants to read — or when nothing is running.
+func version(label, image string) (shown, disagreeing string) {
+	switch {
+	case image == "":
+		return label, ""
+	case label == "":
+		return image, ""
+	case !meaningfulTag(image):
+		return label, ""
+	case sameVersion(label, image):
+		return image, ""
+	default:
+		return image, label
+	}
+}
+
+// meaningfulTag reports whether an image version reads as a version. Every
+// tag in it must: "1.9, latest" is not one.
+func meaningfulTag(image string) bool {
+	if image == "mixed" {
+		return true
+	}
+	for _, tag := range strings.Split(image, ", ") {
+		lower := strings.ToLower(tag)
+		if lower == "latest" || lower == "main" || lower == "master" || lower == "stable" ||
+			strings.HasPrefix(tag, "@") || commitLike(strings.TrimPrefix(lower, "sha-")) {
+			return false
+		}
+	}
+	return true
+}
+
+// commitLike reports a string of seven or more hex digits with at least one
+// letter in it: a commit hash, not "20240101".
+func commitLike(s string) bool {
+	if len(s) < 7 {
+		return false
+	}
+	letter := false
+	for _, r := range s {
+		switch {
+		case r >= '0' && r <= '9':
+		case r >= 'a' && r <= 'f':
+			letter = true
+		default:
+			return false
+		}
+	}
+	return letter
+}
+
+// sameVersion reports whether a label and an image tag name the same
+// version: equal without a leading "v", or the tag is the label with a
+// build suffix ("1.9.0-alpine", "1.9.0_build7").
+func sameVersion(label, image string) bool {
+	norm := func(s string) string { return strings.TrimPrefix(strings.ToLower(strings.TrimSpace(s)), "v") }
+	l := norm(label)
+	for _, tag := range strings.Split(image, ", ") {
+		t := norm(tag)
+		if t == l {
+			return true
+		}
+		if rest, ok := strings.CutPrefix(t, l); ok && l != "" && (rest[0] == '-' || rest[0] == '_' || rest[0] == '+') {
+			return true
+		}
+	}
+	return false
 }
 
 // imageVersion reads the version off the images the pods run, for the many

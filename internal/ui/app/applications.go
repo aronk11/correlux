@@ -354,7 +354,12 @@ func traitNotes(a *application.Application, health application.Health) []string 
 	}
 	add("part of", t.System)
 	add("components", strings.Join(t.Components, ", "))
-	add("version", t.Version)
+	shown := t.Version
+	if t.VersionLabel != "" {
+		// The pods are the truth; the label is named so nobody trusts it.
+		shown += " (its version label still says " + t.VersionLabel + ")"
+	}
+	add("version", shown)
 	add("team", inherited(t.Team, t.TeamFrom))
 	add("env", inherited(t.Environment, t.EnvironmentFrom))
 	if len(labels) > 0 {

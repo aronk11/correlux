@@ -1564,6 +1564,11 @@ func (m *Model) reloadView() []tea.Cmd {
 	if m.view == viewApplication || m.view == viewWhy || m.view == viewActivity {
 		cmds = append(cmds, m.loadEvidence())
 	}
+	// On the dashboard a refresh that reloaded the pods and left the findings
+	// as they were an hour ago would refresh half of what the row says.
+	if m.view == viewApplications && m.evidence.State() != async.Idle && !m.evidenceLoading {
+		cmds = append(cmds, m.loadEvidence())
+	}
 	return cmds
 }
 
