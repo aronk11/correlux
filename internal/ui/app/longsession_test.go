@@ -195,3 +195,18 @@ func TestASortDoesNotFollowToAnotherKind(t *testing.T) {
 		t.Errorf("sort %+v was chosen on another kind's columns", m.tableSort)
 	}
 }
+
+func TestEachWorkloadShowsItsOwnVersionWhereOneIsKnown(t *testing.T) {
+	m := newTestModel(t)
+	a := testApplication("stack", application.Healthy, 1, 1)
+	loadApplicationsInto(m, a)
+	m.openApplication("stack")
+	if out := view(m); strings.Contains(out, "VERSION") {
+		t.Errorf("no workload states a version, so there is no column of dashes:\n%s", out)
+	}
+	a.Workloads[0].Version, a.Workloads[0].VersionLabel = "2.7.1", "1.0.0"
+	loadApplicationsInto(m, a)
+	if out := view(m); !strings.Contains(out, "VERSION") || !strings.Contains(out, "2.7.1 (label: 1.0.0)") {
+		t.Errorf("the workload's version and its differing label belong in its row:\n%s", out)
+	}
+}

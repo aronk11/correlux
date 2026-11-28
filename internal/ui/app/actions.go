@@ -1555,6 +1555,8 @@ func autoRefreshSubtitle(on bool, every time.Duration) string {
 // happened — hiding every key hint behind it, and telling anybody whose
 // cluster answered in a tenth of a second that refreshing takes five.
 func (m *Model) refresh() tea.Cmd {
+	// A refresh somebody pressed a key for reads the cluster, not a cache.
+	m.factory.Forget(m.contextName)
 	// The catalog is part of a refresh: a CRD installed while Correlux was
 	// open was otherwise missing from the resource browser until restart.
 	return tea.Batch(m.beginBusy(true), m.probeCluster(), m.loadNamespaces(), m.loadCatalog(), m.loadApplications(),

@@ -642,7 +642,7 @@ func (m *Model) applicationView() (screens.ApplicationData, []objectRef) {
 
 	workloads := detailSection{
 		Title:   "Workloads",
-		Columns: []string{"Kind", "Name", "Ready", "Updated", "Version", "Status", "Age"},
+		Columns: []string{"Kind", "Name", "Ready", "Updated", "Status", "Age"},
 		Empty:   "no workload owns these pods",
 	}
 	for i := range a.Workloads {
@@ -673,7 +673,7 @@ func (m *Model) applicationView() (screens.ApplicationData, []objectRef) {
 			status = strings.TrimSpace(status + " " + cronStatus(w, now))
 		}
 		row := detailRow{
-			Cells: []string{w.Kind, w.Name, ready, updated, orDash(versionCell(w.Version, w.VersionLabel)), status, formatAge(w.CreatedAt, now)},
+			Cells: []string{w.Kind, w.Name, ready, updated, status, formatAge(w.CreatedAt, now)},
 			Ref:   objectRef{Kind: w.Kind, Name: w.Name, Namespace: w.Namespace},
 		}
 		switch {
@@ -685,6 +685,21 @@ func (m *Model) applicationView() (screens.ApplicationData, []objectRef) {
 			row.Status = theme.StatusWarning
 		}
 		workloads.Rows = append(workloads.Rows, row)
+	}
+	// Each workload's own version, where any of them states one: in a release
+	// of several images it is the only place the versions are told apart.
+	versioned := false
+	for i := range a.Workloads {
+		versioned = versioned || a.Workloads[i].Version != ""
+	}
+	if versioned {
+		const at = 4 // before Status
+		workloads.Columns = append(workloads.Columns[:at], append([]string{"Version"}, workloads.Columns[at:]...)...)
+		for i := range workloads.Rows {
+			w := &a.Workloads[i]
+			cells := workloads.Rows[i].Cells
+			workloads.Rows[i].Cells = append(cells[:at:at], append([]string{orDash(versionCell(w.Version, w.VersionLabel))}, cells[at:]...)...)
+		}
 	}
 
 	pods := detailSection{
