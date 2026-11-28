@@ -79,6 +79,13 @@ var TraitAnnotations = []string{annotationOwner, annotationRunbook, annotationRe
 // names. They are read before the built-in ones, so a cluster that carries
 // both acme.io/team and a stray "owner" label shows the one its people use.
 type Labels struct {
+	// Application are the keys that name the application an object belongs
+	// to, read before app.kubernetes.io/instance and the rest. It is the
+	// answer for a cluster where the instance label does not mean "one
+	// application" — Argo CD's label tracking writes the name of a whole
+	// app-of-apps there — and app.kubernetes.io/name, or a company label,
+	// does.
+	Application []string
 	Team        []string
 	Environment []string
 	System      []string

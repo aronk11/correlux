@@ -35,6 +35,9 @@ const (
 	// one `kubectl run` leaves behind.
 	SignalOperatorLabel
 	SignalRunLabel
+	// SignalConfiguredLabel is a label the user's configuration names as the
+	// one that identifies an application here.
+	SignalConfiguredLabel
 	// SignalNone means nothing matched at all: the object is here only
 	// because its own name was used as a last resort, so it appears
 	// somewhere rather than vanishing (ADR 16).
@@ -58,6 +61,8 @@ func (s Signal) String() string {
 		return "operator label"
 	case SignalRunLabel:
 		return "run label"
+	case SignalConfiguredLabel:
+		return "configured label"
 	case SignalSelector:
 		return "service selector"
 	case SignalBackend:

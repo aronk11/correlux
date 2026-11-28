@@ -226,9 +226,19 @@ dns (1)              ✓ healthy   coredns        2/2          0  41d
 |--------|-----------|
 | Role | what the application is to the cluster — ingress, dns, networking, service mesh, certificates, gitops, monitoring, autoscaling, storage, secrets, policy, database, … — recognised from the name its own chart gives it or the image it runs |
 | System | `app.kubernetes.io/part-of` |
-| Version | `app.kubernetes.io/version`, else the image tag the pods run; two tags mean a rollout is in progress |
+| Version | the image tag the pods run — or `app.kubernetes.io/version` where the tag is `latest`, a digest or a commit hash, or nothing is running; two values mean a rollout is in progress |
 | Team | `team`, `owner`, `app.kubernetes.io/team`, `a8r.io/owner` and a few other spellings |
 | Env | `environment`, `env`, `stage` |
+
+The version is what is running, not what a label claims: a version label is
+written once and the image is bumped every release, so where the two disagree
+the application says `version 1.9.2 (its version label still says 1.0.0)`.
+
+If one application on your dashboard is really many — Argo CD's label
+tracking writes the name of a whole app-of-apps into `app.kubernetes.io/instance`
+— name the label that identifies an application in your cluster:
+`labels.application: [app.kubernetes.io/name]`. It is read before the built-in
+ones, and `r` shows it as the reason for every object it grouped.
 
 Team, environment and system are read from the **namespace** where no workload
 carries them — most teams label the namespace they were given, not every
@@ -390,7 +400,10 @@ values are compared but never printed, because WHY is read on shared screens
 
 The evidence — events, endpoints, node conditions, volume claims, revisions — is fetched
 when you open an application, ask the question, or explicitly open the cluster
-problem overview; never on the dashboard's timer
+problem overview. Once it has been asked for it is kept current while its
+findings are on screen: every tick in WHY, no older than ten seconds with an
+application open, no older than thirty on the dashboard. A dashboard nobody
+asked "why" on never pays for it
 ([ADR 18](docs/adr/0018-evidence-on-demand.md)).
 
 ### From an application to the object, and back
@@ -924,7 +937,9 @@ whether automated sync is on and so whether it will resolve by itself. Its
 health roll-up is deliberately not repeated: Argo CD computes it from the same
 pods the other rules already explain. Argo CD is recognised by its tracking-id
 annotation, its instance label or annotation, including Applications outside
-its own namespace. **Argo Rollouts** are workloads like Deployments: replica
+its own namespace — and, for the label tracking that was its default until
+version 3, by the Application itself: one named like the workloads' instance
+label and deploying to their namespace. **Argo Rollouts** are workloads like Deployments: replica
 counts, a canary waiting for promotion shown as paused, an aborted one quoted
 as the controller wrote it.
 
@@ -1171,6 +1186,7 @@ update:
 # (team, owner, environment, env, app.kubernetes.io/part-of, …) on workloads
 # and, where a workload has none, on its namespace.
 labels:
+  application: [] # which label names an application, before app.kubernetes.io/instance
   team: []        # e.g. [acme.io/team]
   environment: [] # e.g. [acme.io/stage]
   system: []
