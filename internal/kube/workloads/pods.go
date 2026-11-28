@@ -222,9 +222,11 @@ func container(status *corev1.ContainerStatus, init bool) application.Container 
 		c.OOMKilled = t.Reason == "OOMKilled"
 	case s.State.Running != nil:
 		c.State = "running"
+		c.StartedAt = s.State.Running.StartedAt.Time
 	}
 	if t := s.LastTerminationState.Terminated; t != nil {
 		c.LastReason, c.LastExitCode = t.Reason, t.ExitCode
+		c.LastFinishedAt = t.FinishedAt.Time
 		c.OOMKilled = c.OOMKilled || t.Reason == "OOMKilled"
 	}
 	return c

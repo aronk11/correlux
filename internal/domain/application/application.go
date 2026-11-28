@@ -202,6 +202,12 @@ type Container struct {
 	// has restarted.
 	LastReason   string
 	LastExitCode int32
+	// LastFinishedAt is when that previous run ended, zero when unknown. It
+	// is what separates a container that was killed a minute ago from one
+	// that was killed last week and has run cleanly since.
+	LastFinishedAt time.Time
+	// StartedAt is when the current run started, zero unless it is running.
+	StartedAt time.Time
 	// OOMKilled is true when this container, or its previous run, was killed
 	// for exceeding its memory limit.
 	OOMKilled bool
