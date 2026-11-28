@@ -459,3 +459,29 @@ func TestArgoCDLabelTrackingIsRecognisedOnceTheApplicationIsKnown(t *testing.T) 
 		t.Errorf("a manager the objects name themselves is never overridden: %+v", released[0].Manager)
 	}
 }
+
+func TestAConfiguredLabelNamesTheApplicationBeforeTheInstanceLabel(t *testing.T) {
+	// Argo CD's label tracking writes the name of a whole app-of-apps into
+	// the instance label of everything it deploys.
+	workload := func(name string) Workload {
+		return Workload{Meta: meta("Deployment", name, map[string]string{
+			"app.kubernetes.io/instance": "team-apps", "app.kubernetes.io/name": name}), Desired: 1, Ready: 1, Replicated: true}
+	}
+	s := Snapshot{Workloads: []Workload{workload("checkout"), workload("cart")}}
+
+	if apps := Group(s); len(apps) != 1 || apps[0].Name != "team-apps" {
+		t.Fatalf("by default the instance label decides: %v", names(apps))
+	}
+	apps := GroupWith(s, Labels{Application: []string{"app.kubernetes.io/name"}})
+	if len(apps) != 2 {
+		t.Fatalf("got %v, want checkout and cart", names(apps))
+	}
+	if got := find(t, apps, "cart").Workloads[0].GroupedBy; got.Key != "app.kubernetes.io/name" || got.Value != "cart" {
+		t.Errorf("the reason must name the label that decided: %+v", got)
+	}
+	custom := GroupWith(Snapshot{Workloads: []Workload{{Meta: meta("Deployment", "x", map[string]string{"acme.io/service": "ledger"}),
+		Desired: 1, Ready: 1, Replicated: true}}}, Labels{Application: []string{"acme.io/service"}})
+	if got := find(t, custom, "ledger").Workloads[0].GroupedBy.Signal; got != SignalConfiguredLabel {
+		t.Errorf("signal = %v, want the configured label", got)
+	}
+}

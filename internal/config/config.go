@@ -91,9 +91,13 @@ type Config struct {
 // workloads and, where a workload has none, on its namespace.
 //
 //	labels:
+//	  application: [app.kubernetes.io/name]
 //	  team: [acme.io/team]
 //	  environment: [acme.io/stage]
 type Labels struct {
+	// Application names the application an object belongs to, before
+	// app.kubernetes.io/instance and the other built-in keys.
+	Application []string `json:"application"`
 	Team        []string `json:"team"`
 	Environment []string `json:"environment"`
 	System      []string `json:"system"`
