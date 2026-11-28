@@ -73,9 +73,14 @@ func optionalRefused(err error) bool {
 	return apierrors.IsForbidden(err)
 }
 
+// absentKey is one kind in one scope of one cluster. The scope is part of it
+// because permissions are: an account allowed in one namespace is refused
+// cluster-wide, and that refusal must not hide the routes it can read at
+// home.
 type absentKey struct {
-	cs   kubernetes.Interface
-	kind string
+	cs        kubernetes.Interface
+	kind      string
+	namespace string
 }
 
 func collectRoutes(ctx context.Context, g *group, cs kubernetes.Interface, opts Options, snap *application.Snapshot) {
@@ -84,7 +89,7 @@ func collectRoutes(ctx context.Context, g *group, cs kubernetes.Interface, opts 
 		return
 	}
 	for _, rk := range routeKinds {
-		key := absentKey{cs, rk.kind}
+		key := absentKey{cs, rk.kind, opts.Namespace}
 		if kindAbsent(key) {
 			continue
 		}

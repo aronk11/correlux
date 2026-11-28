@@ -106,6 +106,7 @@ func (m *Model) selectedRowRef() (objectRef, bool) {
 // showObject switches to an object without touching the trail.
 func (m *Model) showObject(ref objectRef) tea.Cmd {
 	m.object.Reset()
+	m.objectLoading = false
 	m.objectTarget = ref
 	m.view = viewObject
 	m.objectPort.Offset = 0
@@ -135,6 +136,7 @@ func (m *Model) backFromObject() tea.Cmd {
 		m.cancelObject()
 	}
 	m.object.Reset()
+	m.objectLoading = false
 
 	// Back the way it came in: to the table that listed it, or to the
 	// application it belongs to.

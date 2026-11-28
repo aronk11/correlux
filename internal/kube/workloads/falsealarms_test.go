@@ -225,7 +225,7 @@ func TestARefusedOptionalKindIsTreatedAsAbsent(t *testing.T) {
 }
 
 func TestAnAbsentKindIsBelievedForAWhileAndThenAskedAgain(t *testing.T) {
-	key := absentKey{fake.NewSimpleClientset(), "HTTPRoute"}
+	key := absentKey{fake.NewSimpleClientset(), "HTTPRoute", "shop"}
 	if kindAbsent(key) {
 		t.Fatal("nothing was asked yet")
 	}

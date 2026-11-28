@@ -221,7 +221,7 @@ func (m *Model) visibleApplications() []application.Application {
 	if m.filtering() {
 		cells := make([][]string, len(apps))
 		for i := range apps {
-			cells[i] = applicationCells(&apps[i])
+			cells[i] = m.applicationCells(&apps[i])
 		}
 		out := make([]application.Application, 0, len(apps))
 		for _, i := range matches(applicationColumns, cells, m.query()) {
@@ -229,7 +229,7 @@ func (m *Model) visibleApplications() []application.Application {
 		}
 		apps = out
 	}
-	return grouped(ordered(apps, applicationColumns, applicationCells, m.appSort), m.appGroup)
+	return grouped(ordered(apps, applicationColumns, m.applicationCells, m.appSort), m.appGroup)
 }
 
 // visibleFleetRows are the cross-cluster table's rows after the filter.
@@ -262,9 +262,14 @@ var applicationColumns = []string{
 // rendered row: the health glyph and the theme have no business in a filter,
 // and an age is compared against the clock rather than against the words
 // "2d4h".
-func applicationCells(a *application.Application) []string {
+//
+// It is the row as shown, though: the status is the health with the diagnosis
+// folded in and the detail is the line the row prints, so `status=down` finds
+// the rows that say down and a sort by status agrees with the colours.
+func (m *Model) applicationCells(a *application.Application) []string {
+	health := m.healthOf(a)
 	return []string{
-		a.Health.String(),
+		health.String(),
 		a.Name,
 		a.Namespace,
 		itoa(int(a.ReadyPods)) + "/" + itoa(int(a.DesiredPods)),
@@ -277,7 +282,7 @@ func applicationCells(a *application.Application) []string {
 		a.Manager.Label(),
 		itoa(int(a.Restarts)),
 		formatAge(a.CreatedAt, time.Now()),
-		a.Summary + " " + a.ProblemSummary(),
+		a.Summary + " " + a.ProblemSummary() + " " + applicationDetail(a, health, m.findingsFor(a.Key())),
 	}
 }
 

@@ -59,6 +59,29 @@ nothing.
 cluster and "one app-of-apps" under Argo CD's label tracking, and no rule can
 tell which from the objects.
 
+**One health, everywhere.** The header's counts, the filter, the sort and the
+default order use the health the rows show — pods with the findings folded in
+— through one function. Counting one and drawing the other printed "2 healthy"
+above a row marked down, and `status=down` did not find it.
+
+**Everything on screen is on the timer.** An open object, and the fleet, are
+reloaded like the lists beside them: the object every few seconds, the fleet
+every half minute, keeping what it shows until each cluster answers. A read in
+flight blocks only itself, never the other reads of its pane or the panes
+beside it, and a value that is reset takes its in-flight marker with it.
+
+**A selection is an object, not a row number.** The cursor inside an open
+application follows the object it was on across a reload, as the dashboard's
+already did. A place saved inside one application is not restored into
+another.
+
+**Evidence that cannot be read is trusted for two minutes.** One timeout does
+not flip the badges; a revoked permission does not freeze them.
+
+**The connection is asked again when a read fails**, and once more when reads
+recover, so the header does not vouch for a cluster on the strength of the
+probe at start-up.
+
 ## Consequences
 
 - The evidence pass now runs on a timer, at most every ten seconds and only

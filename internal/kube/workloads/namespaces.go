@@ -49,6 +49,11 @@ func namespaceLabels(ctx context.Context, cs kubernetes.Interface, opts Options)
 	}
 
 	metas, err := readNamespaces(ctx, cs, opts)
+	if err != nil && ctx.Err() != nil {
+		// The reader moved on mid-request. That says nothing about the
+		// namespace, and must not be remembered as if it did.
+		return previous.metas
+	}
 	if err != nil {
 		// Believe the old answer a while longer; an account that may never
 		// read namespaces is then asked once a minute, not twice a second.

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -27,6 +28,13 @@ func (m *Model) rediagnose() {
 	}
 	list := m.apps.Get()
 	evidence := m.evidence.Get()
+	if m.evidence.State() == async.Failed && time.Since(m.evidenceGoodAt) > evidenceTrust {
+		// The evidence cannot be read any more and what is left of it is old.
+		// Findings drawn from it would keep an application "down" on the
+		// strength of endpoints nobody has seen for minutes; the pods are
+		// current, and they are what is left to go on.
+		evidence = application.Context{}
+	}
 	// What the ConfigMaps say is added to what the pods say, every time
 	// either arrives: the applications are reloaded on a timer and the
 	// evidence is not, so the join has to be redone here to survive a refresh.
@@ -51,7 +59,41 @@ func (m *Model) rediagnose() {
 		}
 	}
 	m.findings = findings
+	m.worstFirst(apps)
 	m.trackRecoveries(apps)
+}
+
+// healthOf is an application's health as the screen states it: what the pods
+// report, with the findings folded in. Everything that names, counts, filters
+// or orders by health goes through it, so no two parts of one screen can
+// disagree about whether something is down.
+func (m *Model) healthOf(a *application.Application) application.Health {
+	return diagnosedHealth(a.Health, m.findingsFor(a.Key()))
+}
+
+// worstFirst re-establishes the dashboard's default order once the findings
+// are known. The applications arrive sorted by what their pods report; an
+// application that is down only because its Service has no endpoints was
+// therefore listed among the healthy ones, in red. The sort is stable and the
+// cursor follows its application, as it does across a reload.
+// evidenceTrust is how long the last good evidence is still believed while
+// reads of it fail. Long enough that one timeout does not flip every badge,
+// short enough that a revoked permission does not freeze them.
+const evidenceTrust = 2 * time.Minute
+
+func (m *Model) worstFirst(apps []application.Application) {
+	sorted := sort.SliceIsSorted(apps, func(i, j int) bool {
+		return m.healthOf(&apps[i]).Severity() > m.healthOf(&apps[j]).Severity()
+	})
+	if sorted {
+		return
+	}
+	selected := make(map[*pane]string, len(m.panes))
+	m.eachPane(func() { selected[m.pane] = m.cursorApplicationKey() })
+	sort.SliceStable(apps, func(i, j int) bool {
+		return m.healthOf(&apps[i]).Severity() > m.healthOf(&apps[j]).Severity()
+	})
+	m.eachPane(func() { m.keepCursorOnApplication(selected[m.pane]) })
 }
 
 // trackRecoveries remembers every application's health and notes the ones

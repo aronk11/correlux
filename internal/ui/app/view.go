@@ -284,7 +284,10 @@ func (m *Model) applicationsLabel() string {
 	case async.Failed:
 		return "unavailable"
 	}
-	counts := application.Summarise(m.applications())
+	// Counted with the health the rows show. Counting the pods-only health
+	// under a table that folds the findings in printed "2 healthy" above a
+	// row marked down.
+	counts := application.SummariseBy(m.applications(), m.healthOf)
 	if counts.Total == 0 {
 		return "none"
 	}

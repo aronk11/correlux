@@ -20,7 +20,7 @@ func collectRollouts(ctx context.Context, g *group, cs kubernetes.Interface, opt
 	if rc == nil {
 		return
 	}
-	key := absentKey{cs, "Rollout"}
+	key := absentKey{cs, "Rollout", opts.Namespace}
 	if kindAbsent(key) {
 		return
 	}

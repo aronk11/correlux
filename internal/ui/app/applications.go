@@ -56,13 +56,18 @@ func (m *Model) openApplication(name string) tea.Cmd {
 			// changes (ADR 23) — reopening the one already on screen, the way a
 			// lateral return from Diagnosis or Events now does, must not
 			// discard where the user was.
-			if m.selectedApp != a.Key() {
-				m.detailPort.Offset, m.detailPort.Cursor = 0, 0
-			}
+			changed := m.selectedApp != a.Key()
 			m.saveViewportState(m.view)
 			m.selectedApp = a.Key()
 			m.view = viewApplication
-			m.restoreViewportState(viewApplication)
+			if changed {
+				// A place saved inside one application means nothing inside
+				// another: restoring it put the cursor on row five of an
+				// application with three rows, selecting nothing.
+				m.detailPort.Offset, m.detailPort.Cursor = 0, 0
+			} else {
+				m.restoreViewportState(viewApplication)
+			}
 			m.rebuildCommands()
 			// Opening an application is the moment its evidence becomes worth
 			// fetching: the events belong on this screen, and the explanation
@@ -119,18 +124,24 @@ func (m *Model) backToApplications() tea.Cmd {
 	if m.view == viewTable && m.cancelTable != nil {
 		m.cancelTable()
 		m.table.Reset()
+		m.tableLoading, m.loadingMore = false, false
 	}
 	m.stopLogs()
-	m.stopFleet()
+	m.leaveFleet()
+	from := m.view
 	m.saveViewportState(m.view)
 	m.view = viewApplications
-	m.restoreViewportState(viewApplications)
-	m.detailPort.Offset = 0
 	// A filter typed against a resource table's or the fleet's columns means
 	// nothing against the dashboard's, and carrying it here would silently
 	// hide applications on a comparison the operator never made for this
-	// screen (see openResource).
-	m.clearSearch()
+	// screen (see openResource). Coming back from an application is not
+	// that: the filter is the dashboard's own, and clearing it — after the
+	// place was restored — threw away both the filter and the row.
+	if from == viewTable || from == viewFleet || from == viewFleetResource {
+		m.clearSearch()
+	}
+	m.restoreViewportState(viewApplications)
+	m.detailPort.Offset = 0
 	return nil
 }
 
@@ -976,5 +987,33 @@ func formatAge(created, now time.Time) string {
 		return itoa(int(d/(24*time.Hour))) + "d" + itoa(int(d%(24*time.Hour)/time.Hour)) + "h"
 	default:
 		return itoa(int(d/(24*time.Hour))) + "d"
+	}
+}
+
+// detailTarget is the object selected inside the open application.
+func (m *Model) detailTarget() (objectRef, bool) {
+	if m.view != viewApplication {
+		return objectRef{}, false
+	}
+	_, targets := m.applicationView()
+	if m.detailPort.Cursor < 0 || m.detailPort.Cursor >= len(targets) {
+		return objectRef{}, false
+	}
+	return targets[m.detailPort.Cursor], true
+}
+
+// keepDetailTarget puts the selection back on the object it was on after the
+// rows under it changed. An object that is gone leaves the cursor where the
+// viewport clamps it, which is the nearest thing to where it was.
+func (m *Model) keepDetailTarget(ref objectRef) {
+	if m.view != viewApplication {
+		return
+	}
+	_, targets := m.applicationView()
+	for i := range targets {
+		if targets[i].Kind == ref.Kind && targets[i].Name == ref.Name && targets[i].Namespace == ref.Namespace {
+			m.detailPort.Cursor = i
+			return
+		}
 	}
 }

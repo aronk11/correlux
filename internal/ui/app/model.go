@@ -167,6 +167,8 @@ type Model struct {
 	activeFleetGroup string
 	fleetResults     <-chan fleet.Member
 	fleetGeneration  uint64
+	// fleetReadAt is when the fleet was last asked, for pacing its reload.
+	fleetReadAt time.Time
 	// pendingApplication and pendingObject are opened once the cluster they
 	// belong to has loaded, which is how Enter in the fleet view lands on the
 	// right screen in the right cluster.
@@ -230,6 +232,8 @@ type Model struct {
 	// evidenceReadAt is when the evidence last came back, successfully or
 	// not, which is what its freshness is measured from.
 	evidenceReadAt time.Time
+	// evidenceGoodAt is when it last came back successfully.
+	evidenceGoodAt time.Time
 	clusterLoading bool
 	usageLoading   bool
 
