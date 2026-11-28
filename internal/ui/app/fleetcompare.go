@@ -17,7 +17,8 @@ func fleetFingerprint(app *application.Application) string {
 	var rows []string
 	for i := range app.Pods {
 		pod := &app.Pods[i]
-		for _, container := range pod.Containers {
+		for j := range pod.Containers {
+			container := &pod.Containers[j]
 			raw, _ := json.Marshal(struct {
 				Name, Image, ImageID string
 				Requests, Limits     application.Amounts
@@ -82,7 +83,8 @@ func (m *Model) showFleetComparison() tea.Cmd {
 			}
 			imageSet := map[string]bool{}
 			for i := range app.Pods {
-				for _, container := range app.Pods[i].Containers {
+				for k := range app.Pods[i].Containers {
+					container := &app.Pods[i].Containers[k]
 					label := container.Image
 					if container.ImageID != "" {
 						label += " [" + container.ImageID + "]"

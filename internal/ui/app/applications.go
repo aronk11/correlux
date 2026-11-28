@@ -698,7 +698,11 @@ func (m *Model) applicationView() (screens.ApplicationData, []objectRef) {
 		for i := range workloads.Rows {
 			w := &a.Workloads[i]
 			cells := workloads.Rows[i].Cells
-			workloads.Rows[i].Cells = append(cells[:at:at], append([]string{orDash(versionCell(w.Version, w.VersionLabel))}, cells[at:]...)...)
+			withVersion := make([]string, 0, len(cells)+1)
+			withVersion = append(withVersion, cells[:at]...)
+			withVersion = append(withVersion, orDash(versionCell(w.Version, w.VersionLabel)))
+			withVersion = append(withVersion, cells[at:]...)
+			workloads.Rows[i].Cells = withVersion
 		}
 	}
 
@@ -723,8 +727,8 @@ func (m *Model) applicationView() (screens.ApplicationData, []objectRef) {
 		images := "—"
 		if len(p.Containers) > 0 {
 			imageList := make([]string, 0, len(p.Containers))
-			for _, c := range p.Containers {
-				if !c.Init {
+			for j := range p.Containers {
+				if c := &p.Containers[j]; !c.Init {
 					img := c.Image
 					if idx := strings.LastIndex(img, "/"); idx >= 0 {
 						img = img[idx+1:]
