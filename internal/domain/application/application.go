@@ -85,6 +85,11 @@ type Workload struct {
 	Failed        bool
 	FailedReason  string
 	FailedMessage string
+	// Version is what this workload's pods run, and VersionLabel its version
+	// label where that differs. See Traits for the same pair on the
+	// application.
+	Version      string
+	VersionLabel string
 	// Completed is a Job that finished successfully.
 	Completed bool
 	// The rest describes a CronJob: its schedule as written, when it last
