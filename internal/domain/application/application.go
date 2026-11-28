@@ -565,7 +565,10 @@ type GitOpsObject struct {
 	// Operation is how the last sync ended ("Succeeded", "Failed", "Error",
 	// "Running") with the controller's message. Automated says whether Argo
 	// syncs by itself, and Errors are its *Error conditions, quoted.
-	Sync             string
+	Sync string
+	// TargetNamespace is where an Argo CD Application deploys to, empty when
+	// it does not name one.
+	TargetNamespace  string
 	Health           string
 	Operation        string
 	OperationMessage string

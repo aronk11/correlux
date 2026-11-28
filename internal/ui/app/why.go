@@ -30,6 +30,9 @@ func (m *Model) rediagnose() {
 	// What the ConfigMaps say is added to what the pods say, every time
 	// either arrives: the applications are reloaded on a timer and the
 	// evidence is not, so the join has to be redone here to survive a refresh.
+	// Likewise who manages what: Argo CD's label tracking is only readable
+	// next to the Applications themselves.
+	application.AdoptArgoApplications(apps, evidence.GitOps)
 	if len(evidence.ConfigReferences) > 0 {
 		application.LinkConfigDependencies(apps, evidence.ConfigReferences)
 	}

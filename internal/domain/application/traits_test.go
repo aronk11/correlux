@@ -421,3 +421,41 @@ func TestAReleaseOfSeveralComponentsDoesNotPickOneVersionAtRandom(t *testing.T) 
 		t.Errorf("version = %q, want mixed", many.Traits.Version)
 	}
 }
+
+func TestArgoCDLabelTrackingIsRecognisedOnceTheApplicationIsKnown(t *testing.T) {
+	build := func(labels map[string]string) []Application {
+		dep := meta("Deployment", "api", labels)
+		return Group(Snapshot{Workloads: []Workload{{Meta: dep, Desired: 1, Ready: 1, Replicated: true}}})
+	}
+	argo := func(name, target string) GitOpsObject {
+		return GitOpsObject{Meta: Meta{Kind: "Application", Name: name, Namespace: "argocd"}, TargetNamespace: target}
+	}
+	tracked := map[string]string{"app.kubernetes.io/instance": "shop", "app.kubernetes.io/managed-by": "Helm"}
+
+	apps := build(tracked)
+	if got := apps[0].Manager; got.Tool != "Helm" || got.Name != "" {
+		t.Fatalf("before the Applications are read the chart's own label is all there is: %+v", got)
+	}
+	AdoptArgoApplications(apps, []GitOpsObject{argo("shop", "payments"), argo("other", "payments")})
+	if got := apps[0].Manager; got.Tool != "Argo CD" || got.Name != "shop" || got.Namespace != "argocd" {
+		t.Errorf("manager = %+v, want the Application that names this instance", got)
+	}
+
+	elsewhere := build(tracked)
+	AdoptArgoApplications(elsewhere, []GitOpsObject{argo("shop", "staging")})
+	if elsewhere[0].Manager.Tool == "Argo CD" {
+		t.Error("an Application that deploys to another namespace is somebody else's")
+	}
+
+	ambiguous := build(tracked)
+	AdoptArgoApplications(ambiguous, []GitOpsObject{argo("shop", "payments"), argo("shop", "")})
+	if ambiguous[0].Manager.Tool == "Argo CD" {
+		t.Error("two Applications that both fit decide nothing")
+	}
+
+	released := build(map[string]string{"app.kubernetes.io/instance": "shop", "helm.toolkit.fluxcd.io/name": "shop"})
+	AdoptArgoApplications(released, []GitOpsObject{argo("shop", "payments")})
+	if released[0].Manager.Tool != "Flux" {
+		t.Errorf("a manager the objects name themselves is never overridden: %+v", released[0].Manager)
+	}
+}
