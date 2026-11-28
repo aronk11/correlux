@@ -105,12 +105,18 @@ func collectEcosystem(ctx context.Context, g *group, cs kubernetes.Interface, op
 		})
 	}
 
-	for _, ns := range gitOpsScopes(opts) {
+	// Argo CD's own namespace is always asked: with label tracking nothing on
+	// the workloads says Argo CD manages them, so there is no namespace to be
+	// pointed at. Like every optional read, a refusal there is not a gap.
+	for _, ns := range argoScopes(opts) {
 		g.run("Argo CD Application", func() (bool, error) {
 			path := collectionPath("/apis/argoproj.io/v1alpha1", ns, "applications")
 			return page(ctx, opts, func(ctx context.Context, o metav1.ListOptions) (string, error) {
 				var list itemList[argoItem]
 				found, err := getJSON(ctx, rc, path, o, &list)
+				if optionalRefused(err) {
+					return "", nil
+				}
 				if err != nil || !found {
 					return "", err
 				}
@@ -171,6 +177,22 @@ func gitOpsScopes(opts Options) []string {
 		}
 	}
 	return out
+}
+
+// argoNamespace is where Argo CD keeps its Applications unless told otherwise.
+const argoNamespace = "argocd"
+
+func argoScopes(opts Options) []string {
+	scopes := gitOpsScopes(opts)
+	if opts.Namespace == "" {
+		return scopes
+	}
+	for _, ns := range scopes {
+		if ns == argoNamespace {
+			return scopes
+		}
+	}
+	return append(scopes, argoNamespace)
 }
 
 func readFlux(ctx context.Context, g *group, rc rest.Interface, opts Options, out *application.Context, ns, kind string, versions []string, resource string) (bool, error) {
@@ -367,6 +389,9 @@ func conditionDecided(c condition) bool { return c.Status == "True" || c.Status 
 type argoItem struct {
 	Metadata objectMeta `json:"metadata"`
 	Spec     struct {
+		Destination struct {
+			Namespace string `json:"namespace"`
+		} `json:"destination"`
 		SyncPolicy struct {
 			Automated *struct {
 				Enabled *bool `json:"enabled"`
@@ -398,6 +423,7 @@ func (a *argoItem) toGitOps() application.GitOpsObject {
 		Meta:             a.Metadata.toMeta("Application"),
 		Revision:         a.Status.Sync.Revision,
 		Sync:             a.Status.Sync.Status,
+		TargetNamespace:  a.Spec.Destination.Namespace,
 		Health:           a.Status.Health.Status,
 		Message:          a.Status.Health.Message,
 		Operation:        a.Status.OperationState.Phase,

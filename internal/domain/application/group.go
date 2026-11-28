@@ -501,6 +501,57 @@ func argoApplication(m Meta) (name, namespace string, ok bool) {
 	return name, "", true
 }
 
+// AdoptArgoApplications names Argo CD as the manager of the applications it
+// tracks by label.
+//
+// Until version 3 Argo CD's default was to mark what it manages with nothing
+// but app.kubernetes.io/instance set to the Application's name — the same
+// label a Helm chart sets, so the objects alone cannot say who put them
+// there. Such an application read as unmanaged, or as "Helm" with no
+// release, because Argo renders charts with `helm template` and the chart
+// labels survive. What settles it is the Application itself: one whose name
+// is that label's value and whose destination is this namespace.
+//
+// It runs when the evidence arrives, since that is when the Applications are
+// read, and only fills a gap: a manager the objects name themselves is never
+// overridden, and two Applications that both fit decide nothing.
+func AdoptArgoApplications(apps []Application, objects []GitOpsObject) {
+	byName := map[string][]*GitOpsObject{}
+	for i := range objects {
+		if objects[i].Kind == "Application" {
+			byName[objects[i].Name] = append(byName[objects[i].Name], &objects[i])
+		}
+	}
+	if len(byName) == 0 {
+		return
+	}
+	for i := range apps {
+		a := &apps[i]
+		if a.Manager.Known() && (a.Manager.Tool != "Helm" || a.Manager.Name != "") {
+			continue
+		}
+		instance := ""
+		for _, m := range a.metas() {
+			if v := m.Labels["app.kubernetes.io/instance"]; v != "" {
+				instance = v
+				break
+			}
+		}
+		var match *GitOpsObject
+		matches := 0
+		for _, o := range byName[instance] {
+			if o.TargetNamespace == "" || o.TargetNamespace == a.Namespace {
+				match = o
+				matches++
+			}
+		}
+		if instance == "" || matches != 1 {
+			continue
+		}
+		a.Manager = Manager{Tool: "Argo CD", Kind: "Application", Name: match.Name, Namespace: match.Namespace}
+	}
+}
+
 // managerOf reads who deployed an object.
 //
 // Flux is checked before Helm because Flux deploys *through* Helm: a workload
