@@ -90,7 +90,8 @@ type ports struct {
 func declaredPorts(pods []*application.Pod) ports {
 	p := ports{names: map[string]bool{}, numbers: map[int32]bool{}}
 	for _, pod := range pods {
-		for _, c := range pod.Containers {
+		for i := range pod.Containers {
+			c := &pod.Containers[i]
 			if c.Init && !c.Sidecar {
 				continue
 			}

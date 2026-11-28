@@ -318,7 +318,8 @@ func rolloutFinding(findings []diagnosis.Diagnosis) (diagnosis.Diagnosis, bool) 
 
 func logsExist(app *application.Application) bool {
 	for i := range app.Pods {
-		for _, c := range app.Pods[i].Containers {
+		for k := range app.Pods[i].Containers {
+			c := &app.Pods[i].Containers[k]
 			if c.State == "running" || c.State == "terminated" || c.LastReason != "" || c.LastExitCode != 0 {
 				return true
 			}
@@ -333,7 +334,8 @@ func logsExist(app *application.Application) bool {
 // "read the previous run's logs" true rather than assumed.
 func previousRunExists(app *application.Application) bool {
 	for i := range app.Pods {
-		for _, c := range app.Pods[i].Containers {
+		for k := range app.Pods[i].Containers {
+			c := &app.Pods[i].Containers[k]
 			if c.OOMKilled || c.LastExitCode != 0 {
 				return true
 			}
