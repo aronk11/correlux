@@ -3,6 +3,7 @@ package diagnosis
 import (
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/aronk11/correlux/internal/domain/application"
 )
@@ -443,6 +444,14 @@ func containerConfig(in *Input) []Diagnosis {
 // outOfMemory reports a container that was OOM-killed but is running again, so
 // the crash-loop rule does not cover it. It is the quiet version of the same
 // problem and disappears from a dashboard that only looks at readiness.
+// oomSettled is how long a container has to have run cleanly after an OOM
+// kill before the kill stops counting against its application's health.
+const oomSettled = time.Hour
+
+// startupGrace is how long a pod may be running and not yet ready before
+// that is worth a finding. Every rollout passes through this state.
+const startupGrace = time.Minute
+
 func outOfMemory(in *Input) []Diagnosis {
 	hits := findContainers(&in.App, func(c *application.Container) bool {
 		return c.OOMKilled && !restarting(c)
@@ -452,9 +461,23 @@ func outOfMemory(in *Input) []Diagnosis {
 	}
 
 	first := hits[0]
+	// A container's last termination stays in its status for as long as the
+	// pod lives. One kill a week ago, on a pod that has been ready ever since,
+	// kept its application "degraded" every day of that week. It is still
+	// worth a line — the limit was reached once — and no more than that.
+	severity, settled := Warning, true
+	for _, h := range hits {
+		c := h.container
+		if c.State != "running" || !c.Ready || c.LastFinishedAt.IsZero() || in.Now.Sub(c.LastFinishedAt) < oomSettled {
+			settled = false
+		}
+	}
+	if settled {
+		severity = Info
+	}
 	d := Diagnosis{
 		Rule:     "pod.oomkilled",
-		Severity: Warning,
+		Severity: severity,
 		Subject:  podRef(first.pod),
 		Problem: podsPhrase(countPods(hits)) + agree(countPods(hits), " has", " have") +
 			" been killed for exceeding " + agree(countPods(hits), "its", "their") + " memory limit",
@@ -590,10 +613,28 @@ func podFailed(in *Input) []Diagnosis {
 // notReady reports pods that are running and not ready, with nothing else wrong
 // with them. That is what a failing readiness probe looks like from outside,
 // and the event stream is where the probe says why.
+// startedAt is when a pod's containers last started: the newest start among
+// them, or the pod's creation when none reports one.
+func startedAt(p *application.Pod) time.Time {
+	latest := p.CreatedAt
+	for i := range p.Containers {
+		if c := &p.Containers[i]; c.StartedAt.After(latest) {
+			latest = c.StartedAt
+		}
+	}
+	return latest
+}
+
 func notReady(in *Input) []Diagnosis {
 	var pods []*application.Pod
 	for _, p := range sortedNames(livePods(&in.App)) {
 		if p.Phase == "Running" && !p.Ready && p.Reason == "" {
+			// A pod that started seconds ago has simply not passed its first
+			// readiness check. Calling that a failing probe put a warning on
+			// every application for the length of every rollout.
+			if started := startedAt(p); !started.IsZero() && in.Now.Sub(started) < startupGrace {
+				continue
+			}
 			pods = append(pods, p)
 		}
 	}

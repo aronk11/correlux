@@ -239,3 +239,79 @@ func TestACronJobThatIsFineOrBusyIsLeftAlone(t *testing.T) {
 	find(t, findings, "job.failed")
 	none(t, findings, "cronjob.notsucceeding")
 }
+
+// everyday builds the states a healthy cluster passes through all day.
+func runningPod(name, node string) application.Pod {
+	p := pod(name, application.Container{Name: "app", Image: "x:1", State: "running", Ready: true,
+		StartedAt: now.Add(-time.Hour)})
+	p.Ready, p.Node, p.CreatedAt = true, node, now.Add(-time.Hour)
+	return p
+}
+
+func TestWhatEveryRolloutPassesThroughIsNotAFinding(t *testing.T) {
+	nodes := []application.Node{zoned("node-1", "a"), zoned("node-2", "b"), zoned("node-3", "c")}
+	evidence := application.Context{Nodes: nodes}
+
+	creating := pod("payments-new", application.Container{Name: "app", State: "waiting", Reason: "ContainerCreating"})
+	creating.Phase, creating.Reason, creating.Node, creating.CreatedAt = "Pending", "ContainerCreating", "node-3", now.Add(-5*time.Second)
+
+	terminating := runningPod("p3", "node-3")
+	terminating.DeletingSince, terminating.Grace, terminating.Reason, terminating.Ready = now.Add(25*time.Second), 30*time.Second, "Terminating", false
+
+	initialising := pod("p-init",
+		application.Container{Name: "migrate", Init: true, State: "running"},
+		application.Container{Name: "app", State: "waiting", Reason: "PodInitializing"})
+	initialising.Phase, initialising.Reason, initialising.Node, initialising.CreatedAt = "Pending", "PodInitializing", "node-1", now.Add(-10*time.Second)
+
+	warming := runningPod("p-warm", "node-2")
+	warming.Ready, warming.CreatedAt = false, now.Add(-8*time.Second)
+	warming.Containers[0].Ready, warming.Containers[0].StartedAt = false, now.Add(-6*time.Second)
+
+	for name, a := range map[string]application.Application{
+		"a new pod creating its container":      app(runningPod("p1", "node-1"), runningPod("p2", "node-2"), creating),
+		"a pod terminating within its grace":    app(runningPod("p1", "node-1"), runningPod("p2", "node-2"), terminating),
+		"a pod running its init container":      app(runningPod("p1", "node-1"), initialising),
+		"a pod that started six seconds ago":    app(runningPod("p1", "node-1"), warming),
+		"three replicas on three nodes at rest": app(runningPod("p1", "node-1"), runningPod("p2", "node-2"), runningPod("p3", "node-3")),
+	} {
+		for _, d := range diagnose(t, &Input{App: a, Context: evidence}) {
+			if d.Severity >= Warning {
+				t.Errorf("%s: %s %q is not something to warn about", name, d.Rule, d.Problem)
+			}
+		}
+	}
+
+	// The same pod, still not ready after the grace: now it is a finding.
+	warming.CreatedAt, warming.Containers[0].StartedAt = now.Add(-5*time.Minute), now.Add(-5*time.Minute)
+	find(t, diagnose(t, &Input{App: app(runningPod("p1", "node-1"), warming), Context: evidence}), "pod.notready")
+}
+
+func TestAnOOMKillLongAgoDoesNotKeepAnApplicationDegraded(t *testing.T) {
+	killed := func(ago time.Duration) application.Pod {
+		p := runningPod("p1", "node-1")
+		c := &p.Containers[0]
+		c.Restarts, c.LastReason, c.LastExitCode, c.OOMKilled = 1, "OOMKilled", 137, true
+		c.LastFinishedAt = now.Add(-ago)
+		c.Limits = application.Amounts{MemoryBytes: 256 << 20, HasMemory: true}
+		return p
+	}
+	old := find(t, diagnose(t, &Input{App: app(killed(6 * 24 * time.Hour))}), "pod.oomkilled")
+	if old.Severity != Info {
+		t.Errorf("killed six days ago and ready ever since: %v, want a note and no more", old.Severity)
+	}
+	recent := find(t, diagnose(t, &Input{App: app(killed(5 * time.Minute))}), "pod.oomkilled")
+	if recent.Severity != Warning {
+		t.Errorf("killed five minutes ago: %v, want a warning", recent.Severity)
+	}
+}
+
+func TestAServiceWhoseEndpointsWereNotReadIsNotCalledEmpty(t *testing.T) {
+	a := app(runningPod("p1", "node-1"))
+	a.Services = []application.Service{service("payments", map[string]string{"app": "payments"})}
+	// Other services' slices were read; this one's was not among them.
+	in := &Input{App: a, Context: application.Context{Endpoints: []application.EndpointSet{endpoints("other", 1, 0)}}}
+	none(t, diagnose(t, in), "service.noendpoints")
+
+	in.Context.Endpoints = append(in.Context.Endpoints, endpoints("payments", 0, 0))
+	find(t, diagnose(t, in), "service.noendpoints")
+}

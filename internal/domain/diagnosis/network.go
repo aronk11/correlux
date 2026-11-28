@@ -52,7 +52,12 @@ func serviceWithoutEndpoints(in *Input) []Diagnosis {
 			continue
 		}
 		set, known := in.Context.EndpointsFor(svc.Namespace, svc.Name)
-		if !known && len(in.Context.Endpoints) == 0 {
+		if !known {
+			// Kubernetes keeps a slice for every Service with a selector,
+			// empty when nothing is ready. No slice at all therefore means
+			// it was not read — the Service is seconds old, or the listing
+			// ran into its page budget — and "no ready endpoints" would be a
+			// critical finding about what Correlux did not see.
 			continue
 		}
 		if set.Ready > 0 {
