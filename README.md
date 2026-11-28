@@ -231,8 +231,16 @@ dns (1)              ✓ healthy   coredns        2/2          0  41d
 | Env | `environment`, `env`, `stage` |
 
 The version is what is running, not what a label claims: a version label is
-written once and the image is bumped every release, so where the two disagree
-the application says `version 1.9.2 (its version label still says 1.0.0)`.
+written once and the image is bumped every release, so where the two differ
+both are shown — `version 1.9.2 (label: 1.0.0)` — and neither is called wrong,
+because a label is sometimes a chart's own version on purpose. An application
+made of several images (Argo CD and its Redis, a monitoring stack) shows the
+version most of its workloads are labelled with, or `mixed`; each workload's
+own version is in the application's WORKLOADS table.
+
+System, team and environment are shown when the workloads agree. A release
+whose parts are "part of" two different things is shown as part of neither,
+rather than of whichever part sorts first.
 
 If one application on your dashboard is really many — Argo CD's label
 tracking writes the name of a whole app-of-apps into `app.kubernetes.io/instance`

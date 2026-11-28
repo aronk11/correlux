@@ -365,12 +365,7 @@ func traitNotes(a *application.Application, health application.Health) []string 
 	}
 	add("part of", t.System)
 	add("components", strings.Join(t.Components, ", "))
-	shown := t.Version
-	if t.VersionLabel != "" {
-		// The pods are the truth; the label is named so nobody trusts it.
-		shown += " (its version label still says " + t.VersionLabel + ")"
-	}
-	add("version", shown)
+	add("version", versionCell(t.Version, t.VersionLabel))
 	add("team", inherited(t.Team, t.TeamFrom))
 	add("env", inherited(t.Environment, t.EnvironmentFrom))
 	if len(labels) > 0 {
@@ -466,6 +461,16 @@ func cronStatus(w *application.Workload, now time.Time) string {
 		parts = append(parts, "last success "+formatAge(w.LastSuccess, now)+" ago")
 	}
 	return strings.Join(parts, " · ")
+}
+
+// versionCell is what runs, with the version label beside it where the two
+// differ. Neither is called wrong: the label may be stale, or may be a
+// chart's own version on purpose, and the reader can tell which.
+func versionCell(version, label string) string {
+	if version == "" || label == "" {
+		return version
+	}
+	return version + " (label: " + label + ")"
 }
 
 func orDash(s string) string {
@@ -637,7 +642,7 @@ func (m *Model) applicationView() (screens.ApplicationData, []objectRef) {
 
 	workloads := detailSection{
 		Title:   "Workloads",
-		Columns: []string{"Kind", "Name", "Ready", "Updated", "Status", "Age"},
+		Columns: []string{"Kind", "Name", "Ready", "Updated", "Version", "Status", "Age"},
 		Empty:   "no workload owns these pods",
 	}
 	for i := range a.Workloads {
@@ -668,7 +673,7 @@ func (m *Model) applicationView() (screens.ApplicationData, []objectRef) {
 			status = strings.TrimSpace(status + " " + cronStatus(w, now))
 		}
 		row := detailRow{
-			Cells: []string{w.Kind, w.Name, ready, updated, status, formatAge(w.CreatedAt, now)},
+			Cells: []string{w.Kind, w.Name, ready, updated, orDash(versionCell(w.Version, w.VersionLabel)), status, formatAge(w.CreatedAt, now)},
 			Ref:   objectRef{Kind: w.Kind, Name: w.Name, Namespace: w.Namespace},
 		}
 		switch {

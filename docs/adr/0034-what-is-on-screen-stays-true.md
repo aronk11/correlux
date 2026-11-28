@@ -41,11 +41,20 @@ believed for five minutes. An expired token is not such an answer.
 labels are read once a minute, and a failed read keeps the previous labels
 rather than replacing them with nothing.
 
-**Where a label and the running state disagree, the running state is shown
-and the label is named.** The version is the image tag of the main container;
+**Where a label and the running state differ, the running state is shown and
+the label beside it.** The version is the image tag of the main container;
 the version label is used where the tag is not a version (`latest`, a digest,
-a commit hash) or nothing runs, and where the two disagree the application
-says so.
+a commit hash) or nothing runs. Neither is called wrong — a label is sometimes
+a chart's or a distribution's version on purpose. "Two tags mean a rollout"
+holds for one image only: an application of several images shows the version
+label most of its workloads carry, or `mixed`, and every workload shows its
+own.
+
+**A label of the application is one its workloads agree on.** System, team
+and environment are the value most workloads carry; a tie is shown as
+nothing. These rules are held to the labels real charts ship, in a fixture
+test (`charts_test.go`), because they read well on a hand-written Deployment
+and went wrong on Argo CD, Flux and kube-prometheus-stack.
 
 **What the objects cannot say is read where it is written.** Argo CD's label
 tracking leaves nothing on a workload that names Argo CD, so the manager is
