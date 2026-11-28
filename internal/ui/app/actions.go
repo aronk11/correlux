@@ -748,15 +748,16 @@ func (m *Model) rebuildCommands() {
 		if m.view == viewApplication && a.Key() == m.selectedApp {
 			continue
 		}
-		if a.Health != application.Healthy {
+		health := m.healthOf(a)
+		if health != application.Healthy {
 			cmds = append(cmds, palette.Command{
 				ID:       "why." + a.Key(),
 				Action:   paletteExplain,
 				Arg:      a.Key(),
-				Title:    "Why is " + a.Name + " " + a.Health.String() + "?",
+				Title:    "Why is " + a.Name + " " + health.String() + "?",
 				Subtitle: m.incidentLabel(a),
 				Category: "Diagnose",
-				Keywords: []string{"why", "diagnose", a.Name, a.Health.String()},
+				Keywords: []string{"why", "diagnose", a.Name, health.String()},
 				Weight:   59,
 				Enabled:  true,
 			})
@@ -766,9 +767,9 @@ func (m *Model) rebuildCommands() {
 			Action:   paletteOpenApp,
 			Arg:      a.Key(),
 			Title:    "Open " + a.Name,
-			Subtitle: a.Health.String() + "  " + a.Summary,
+			Subtitle: health.String() + "  " + a.Summary,
 			Category: "Applications",
-			Keywords: []string{"application", a.Name, a.Namespace, a.Health.String()},
+			Keywords: []string{"application", a.Name, a.Namespace, health.String()},
 			Weight:   58,
 			Enabled:  true,
 		})
@@ -847,7 +848,7 @@ func (m *Model) rebuildCommands() {
 // whySubtitle names what the explanation would be about.
 func (m *Model) whySubtitle() string {
 	if a, ok := m.explanationTarget(); ok {
-		return a.Name + " — " + a.Health.String()
+		return a.Name + " — " + m.healthOf(&a).String()
 	}
 	return "select an application first"
 }
@@ -1069,6 +1070,11 @@ func (m *Model) openResource(fullName string) tea.Cmd {
 	}
 
 	m.saveViewportState(m.view)
+	if res.GVR != m.resource.GVR {
+		// An order names a column of the kind it was chosen on. Carried to
+		// another kind it sorted by nothing, under a hint that said it did.
+		m.tableSort = tableSort{}
+	}
 	m.resource = res
 	m.view = viewTable
 	m.restoreViewportState(viewTable)
@@ -1076,6 +1082,7 @@ func (m *Model) openResource(fullName string) tea.Cmd {
 	m.tablePort.Offset = 0
 	m.loadingMore = false
 	m.table.Reset()
+	m.tableLoading, m.loadingMore = false, false
 	// A filter is a comparison against the columns on screen (ns=shop,
 	// restarts>5); carrying one to a kind with a different column set would
 	// silently compare against columns that mean something else here, or do
@@ -1096,6 +1103,7 @@ func (m *Model) backToOverview() tea.Cmd {
 	m.view = viewOverview
 	m.restoreViewportState(viewOverview)
 	m.table.Reset()
+	m.tableLoading, m.loadingMore = false, false
 	m.rebuildCommands()
 	var cmds []tea.Cmd
 	if m.apps.State() == async.Idle {
@@ -1342,6 +1350,10 @@ func (m *Model) switchContextScoped(name, namespace string) tea.Cmd {
 		return m.expireNotice()
 	}
 
+	// Something waiting to be opened was waiting for the cluster that was
+	// just left. Left in place it opened the application of the same name in
+	// whichever cluster answered next.
+	m.pendingApplication, m.pendingObject = "", objectRef{}
 	m.contextName = name
 	m.namespace = kctx.Namespace
 	if namespace != "" {
@@ -1353,7 +1365,10 @@ func (m *Model) switchContextScoped(name, namespace string) tea.Cmd {
 	m.namespaces.Reset()
 	m.catalog.Reset()
 	m.apps.Reset()
+	m.appsLoading = false
 	m.evidence.Reset()
+	m.evidenceLoading = false
+	m.lastHealth, m.recovered = nil, nil
 	m.permissions.Reset()
 	m.resetUsage()
 	m.stopFleet()
@@ -1361,7 +1376,9 @@ func (m *Model) switchContextScoped(name, namespace string) tea.Cmd {
 	// What each pane had open belonged to the cluster that was just left.
 	m.eachPane(func() {
 		m.table.Reset()
+		m.tableLoading, m.loadingMore = false, false
 		m.object.Reset()
+		m.objectLoading = false
 		m.usageDrilledIn = false
 		m.stopLogs()
 		m.appPort.Cursor, m.appPort.Offset, m.detailPort.Offset, m.detailPort.Cursor = 0, 0, 0, 0
@@ -1424,7 +1441,10 @@ func (m *Model) switchNamespace(ns string) tea.Cmd {
 func (m *Model) reloadScopedViews() tea.Cmd {
 	// The dashboard is always scoped, so it always reloads.
 	m.apps.Reset()
+	m.appsLoading = false
 	m.evidence.Reset()
+	m.evidenceLoading = false
+	m.lastHealth, m.recovered = nil, nil
 	m.permissions.Reset()
 	m.resetUsage()
 	m.stopFleet()
@@ -1434,6 +1454,7 @@ func (m *Model) reloadScopedViews() tea.Cmd {
 	focused := m.pane
 	m.eachPane(func() {
 		m.object.Reset()
+		m.objectLoading = false
 		m.stopLogs()
 		m.appPort.Cursor, m.appPort.Offset, m.detailPort.Offset, m.detailPort.Cursor = 0, 0, 0, 0
 		m.selectedApp = ""
@@ -1470,6 +1491,7 @@ func (m *Model) reloadScopedPane() tea.Cmd {
 	// and leaving them on screen under a new heading is precisely the kind of
 	// lie Correlux must not tell.
 	m.table.Reset()
+	m.tableLoading, m.loadingMore = false, false
 	m.tablePort.Cursor = 0
 	m.tablePort.Offset = 0
 	m.loadingMore = false
@@ -1533,7 +1555,9 @@ func autoRefreshSubtitle(on bool, every time.Duration) string {
 // happened — hiding every key hint behind it, and telling anybody whose
 // cluster answered in a tenth of a second that refreshing takes five.
 func (m *Model) refresh() tea.Cmd {
-	return tea.Batch(m.beginBusy(true), m.probeCluster(), m.loadNamespaces(), m.loadApplications(),
+	// The catalog is part of a refresh: a CRD installed while Correlux was
+	// open was otherwise missing from the resource browser until restart.
+	return tea.Batch(m.beginBusy(true), m.probeCluster(), m.loadNamespaces(), m.loadCatalog(), m.loadApplications(),
 		tea.Batch(m.reloadView()...))
 }
 
@@ -1563,6 +1587,10 @@ func (m *Model) reloadView() []tea.Cmd {
 	}
 	if m.view == viewApplication || m.view == viewWhy || m.view == viewActivity {
 		cmds = append(cmds, m.loadEvidence())
+	}
+	// The status bar offers "Reload" in the fleet, and it has to mean it.
+	if m.view == viewFleet && len(m.fleetMembers) > 0 {
+		cmds = append(cmds, m.reloadFleet())
 	}
 	// On the dashboard a refresh that reloaded the pods and left the findings
 	// as they were an hour ago would refresh half of what the row says.

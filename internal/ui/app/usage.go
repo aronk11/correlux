@@ -37,7 +37,7 @@ func (m *Model) openUsage() tea.Cmd {
 		return m.backToApplications()
 	}
 	m.stopLogs()
-	m.stopFleet()
+	m.leaveFleet()
 	m.view = viewUsage
 	m.usagePort.Offset, m.usagePort.Cursor = 0, 0
 	m.usageDrilledIn = false
@@ -121,6 +121,7 @@ func (m *Model) resetUsage() {
 		m.cancelUsage = nil
 	}
 	m.usage.Reset()
+	m.usageLoading = false
 	m.usageLive = usage.Live{}
 	m.usagePort.Offset, m.usagePort.Cursor = 0, 0
 }

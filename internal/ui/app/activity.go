@@ -21,7 +21,7 @@ func (m *Model) openActivity() tea.Cmd {
 		return m.leaveActivity()
 	}
 	m.stopLogs()
-	m.stopFleet()
+	m.leaveFleet()
 	// Events is a detour from wherever it was opened, and Esc must return
 	// there (ADR 23).
 	m.activityFrom = m.view

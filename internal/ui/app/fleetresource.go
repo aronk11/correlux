@@ -321,16 +321,17 @@ func (m *Model) openFleetRow() tea.Cmd {
 	res := m.fleetResource
 
 	m.stopFleet()
-	m.pendingObject = objectRef{
+	ref := objectRef{
 		Kind: res.Kind(), Name: row.Name, Namespace: row.Namespace, Resource: res.FullName(),
 	}
-
 	if row.Source == m.contextName {
-		ref := m.pendingObject
-		m.pendingObject = objectRef{}
 		return m.openObject(ref)
 	}
-	return m.switchContextScoped(row.Source, row.Namespace)
+	// Set after the switch, which clears whatever was pending for the cluster
+	// being left.
+	cmd := m.switchContextScoped(row.Source, row.Namespace)
+	m.pendingObject = ref
+	return cmd
 }
 
 // moveFleetTableCursor scrolls the merged table.

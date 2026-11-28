@@ -818,9 +818,16 @@ type Counts struct {
 
 // Summarise counts applications by health.
 func Summarise(apps []Application) Counts {
+	return SummariseBy(apps, func(a *Application) Health { return a.Health })
+}
+
+// SummariseBy counts applications by a health the caller derives — the one
+// with the diagnosis folded in, where that is what the rows beside the count
+// are showing.
+func SummariseBy(apps []Application, health func(*Application) Health) Counts {
 	c := Counts{Total: len(apps)}
 	for i := range apps {
-		switch apps[i].Health {
+		switch health(&apps[i]) {
 		case Healthy:
 			c.Healthy++
 		case Degraded:

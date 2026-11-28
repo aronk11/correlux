@@ -38,6 +38,10 @@ func (h Health) String() string {
 
 // severity orders health for "worst first" sorting. Unknown sits above healthy:
 // something Correlux cannot vouch for deserves a look before something it can.
+// Severity is the same order for callers outside the package: higher is
+// worse.
+func (h Health) Severity() int { return h.severity() }
+
 func (h Health) severity() int {
 	switch h {
 	case Down:

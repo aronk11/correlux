@@ -199,6 +199,7 @@ func (m *Model) startFleet(contexts []string) tea.Cmd {
 	}
 	gen := m.fleetGeneration + 1
 	m.fleetGeneration = gen
+	m.fleetReadAt = time.Now()
 
 	scope := m.fleetScopeLabel()
 	namespaces := append([]string(nil), m.fleetNamespaces()...)
@@ -311,6 +312,45 @@ func (m *Model) applyFleetMember(msg fleetMemberMsg) tea.Cmd {
 	}
 	m.rebuildCommands()
 	return waitForFleet(msg.gen, m.fleetResults)
+}
+
+// leaveFleet ends the reads unless another pane is still showing the fleet.
+// A pane that merely navigates — opens an application, goes home — used to
+// cancel the fan-out for everybody, and a fleet loading in the pane beside
+// it stayed on "connecting" for good.
+func (m *Model) leaveFleet() {
+	for _, p := range m.panes {
+		if p != m.pane && (p.view == viewFleet || p.view == viewFleetResource) {
+			return
+		}
+	}
+	m.stopFleet()
+}
+
+// fleetBusy reports whether some cluster has not answered the current read.
+func (m *Model) fleetBusy() bool {
+	for i := range m.fleetMembers {
+		if s := m.fleetMembers[i].State; s == fleet.Loading || s == fleet.Pending {
+			return true
+		}
+	}
+	return false
+}
+
+// reloadFleet reads every cluster again and keeps what is on screen until
+// each one answers, so a timed reload does not blank the fleet to
+// "connecting" every half minute.
+func (m *Model) reloadFleet() tea.Cmd {
+	previous := append([]fleet.Member(nil), m.fleetMembers...)
+	cmd := m.openFleetFresh()
+	for i := range m.fleetMembers {
+		for j := range previous {
+			if previous[j].Context == m.fleetMembers[i].Context && previous[j].State == fleet.Ready {
+				m.fleetMembers[i] = previous[j]
+			}
+		}
+	}
+	return cmd
 }
 
 // stopFleet ends the reads. Leaving the view must not leave nine requests per

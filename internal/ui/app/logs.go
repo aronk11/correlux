@@ -53,6 +53,9 @@ func (m *Model) openLogsFor(sources []logs.Source, title string) tea.Cmd {
 	m.logFollow = true
 	m.logClosed = false
 	m.logErr = nil
+	// Each log starts on the current run. "previous run" used to stick from
+	// whichever log last asked for it, onto a pod that has none.
+	m.logPrevious = false
 	if m.view == viewWhy {
 		// The explanation already read whether these pods have a previous run
 		// worth seeing (why.go); opening logs from here shows that run rather
@@ -72,6 +75,9 @@ func (m *Model) startLogs() tea.Cmd {
 	if m.cancelLogs != nil {
 		m.cancelLogs()
 	}
+	// The containers that could not be read belong to the stream that said
+	// so, not to the next one.
+	m.logFailed = nil
 	gen := m.logGeneration + 1
 	m.logGeneration = gen
 	m.logClosed = false

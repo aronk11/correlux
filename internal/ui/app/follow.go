@@ -1,6 +1,8 @@
 package app
 
 import (
+	"sort"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -68,7 +70,11 @@ func followKindOf(id string) (followKind, bool) {
 // application, the object, and the containers behind either.
 type subject struct {
 	// key changes exactly when the selection does.
-	key   string
+	key string
+	// pods names the pods whose logs the selection means. It changes when a
+	// rollout or a crash replaces them, which the selection's key does not:
+	// "payments" is still "payments" with three new pods under it.
+	pods  string
 	label string
 	// app is the application's key, when the selection is one or is inside
 	// one.
@@ -98,7 +104,20 @@ func (m *Model) subjectKey() string {
 	if s.held {
 		return m.followKey
 	}
-	return s.key
+	return s.key + m.logSuffix(&s)
+}
+
+// logSuffix extends the selection's key by its pods while some companion is
+// tailing them, so that a rollout resyncs the log pane. Without it the pane
+// went on showing the dead pods' last lines under "follows selection" and
+// never opened the new ones.
+func (m *Model) logSuffix(s *subject) string {
+	for _, p := range m.panes {
+		if p.follow == followLogs && !p.pinned {
+			return "#" + s.pods
+		}
+	}
+	return ""
 }
 
 // currentSubject reads the active pane's selection.
@@ -145,6 +164,12 @@ func (s *subject) setApp(m *Model, a *application.Application) {
 	s.label = a.Name
 	s.unhealthy = diagnosedHealth(a.Health, m.findingsFor(a.Key())) != application.Healthy
 	s.sources, s.logTitle, s.hasLogs = podSources(a.Pods), "Logs of "+a.Name, len(a.Pods) > 0
+	names := make([]string, 0, len(a.Pods))
+	for i := range a.Pods {
+		names = append(names, a.Pods[i].Name)
+	}
+	sort.Strings(names)
+	s.pods = strings.Join(names, ",")
 }
 
 func (s *subject) setRef(m *Model, ref objectRef) {
@@ -217,11 +242,15 @@ func (m *Model) syncFollowers() tea.Cmd {
 // say about leaves a sentence in its place: an empty pane reads as one that
 // is still loading.
 func (m *Model) syncPane(p *pane, s *subject) tea.Cmd {
-	if p.follow == followNone || (p.subject == s.key && p.subject != "" && p.follow != followEvents) {
+	key := s.key
+	if p.follow == followLogs {
+		key += "#" + s.pods
+	}
+	if p.follow == followNone || (p.subject == key && p.subject != "" && p.follow != followEvents) {
 		return nil
 	}
 	return m.inPane(p, func() tea.Cmd {
-		m.subject, m.subjectLabel, m.blank = s.key, s.label, ""
+		m.subject, m.subjectLabel, m.blank = key, s.label, ""
 		switch m.follow {
 		case followLogs:
 			return m.followLogs(s)
