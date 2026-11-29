@@ -7,7 +7,7 @@ body:
     attributes:
       label: Where
       description: The file, section or URL.
-      placeholder: README.md — "Where the pods are, and what they use"
+      placeholder: docs/guide.md — "Where the pods are, and what they use"
     validations:
       required: true
 
