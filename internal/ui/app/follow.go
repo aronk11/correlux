@@ -164,23 +164,39 @@ func (s *subject) setApp(m *Model, a *application.Application) {
 	s.label = a.Name
 	s.unhealthy = diagnosedHealth(a.Health, m.findingsFor(a.Key())) != application.Healthy
 	s.sources, s.logTitle, s.hasLogs = podSources(a.Pods), "Logs of "+a.Name, len(a.Pods) > 0
-	names := make([]string, 0, len(a.Pods))
-	for i := range a.Pods {
-		names = append(names, a.Pods[i].Name)
-	}
-	sort.Strings(names)
-	s.pods = strings.Join(names, ",")
+	s.pods = podNames(s.sources)
 }
 
 func (s *subject) setRef(m *Model, ref objectRef) {
 	s.ref, s.hasRef = ref, true
 	s.key += "|" + ref.Kind + "/" + ref.Namespace + "/" + ref.Name
 	s.label = ref.label()
+	// The pods are narrowed with the sources: a log tailing one pod of an
+	// application must not start over because another of its pods came or
+	// went.
 	if sources, title, ok := m.sourcesFor(ref); ok {
 		s.sources, s.logTitle, s.hasLogs = sources, title, true
+		s.pods = podNames(sources)
 	} else if s.app == "" {
 		s.sources, s.logTitle, s.hasLogs = nil, "", false
+		s.pods = ""
 	}
+}
+
+// podNames is the set of pods behind some log sources, in a stable order, for
+// telling when that set has changed.
+func podNames(sources []logs.Source) string {
+	names := make([]string, 0, len(sources))
+	seen := make(map[string]bool, len(sources))
+	for _, src := range sources {
+		name := src.Namespace + "/" + src.Pod
+		if !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	return strings.Join(names, ",")
 }
 
 // following reports whether any pane is waiting on the selection.
