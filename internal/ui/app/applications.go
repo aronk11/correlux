@@ -128,16 +128,17 @@ func (m *Model) backToApplications() tea.Cmd {
 	}
 	m.stopLogs()
 	m.leaveFleet()
-	from := m.view
 	m.saveViewportState(m.view)
 	m.view = viewApplications
 	// A filter typed against a resource table's or the fleet's columns means
 	// nothing against the dashboard's, and carrying it here would silently
 	// hide applications on a comparison the operator never made for this
-	// screen (see openResource). Coming back from an application is not
-	// that: the filter is the dashboard's own, and clearing it — after the
-	// place was restored — threw away both the filter and the row.
-	if from == viewTable || from == viewFleet || from == viewFleetResource {
+	// screen (see openResource). It is the screen the filter was typed on
+	// that decides, not the one being left: a table's filter survives a
+	// detour through usage or logs. A filter typed on the dashboard is its
+	// own, and clearing it — after the place was restored — threw away both
+	// the filter and the row.
+	if m.filtering() && m.searchView != viewApplications {
 		m.clearSearch()
 	}
 	m.restoreViewportState(viewApplications)

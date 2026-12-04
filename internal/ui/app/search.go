@@ -35,6 +35,7 @@ func (m *Model) startSearch() tea.Cmd {
 		return m.expireNotice()
 	}
 	m.searching = true
+	m.searchView = m.view
 	m.rebuildCommands()
 	return nil
 }
@@ -116,6 +117,7 @@ func (m *Model) handleSearchKey(keystroke, text string) bool {
 	}
 	changed, handled := m.search.HandleKey(keystroke, text)
 	if changed {
+		m.searchView = m.view
 		m.resetCursors()
 	}
 	return handled

@@ -148,9 +148,11 @@ type pane struct {
 	cancelTable   context.CancelFunc
 	cancelObject  context.CancelFunc
 	cancelLogs    context.CancelFunc
-	// The filter over whatever list is on screen.
-	search    components.Input
-	searching bool
+	// The filter over whatever list is on screen, and the screen it was typed
+	// on: its comparisons name that screen's columns.
+	search     components.Input
+	searching  bool
+	searchView viewKind
 }
 
 // followKind is what a companion pane shows of the selection next door.
