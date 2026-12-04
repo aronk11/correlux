@@ -185,6 +185,36 @@ func TestEvidenceThatCanNoLongerBeReadStopsBeingTrusted(t *testing.T) {
 	}
 }
 
+func TestDistrustedEvidenceStaysDistrustedWhileARetryRuns(t *testing.T) {
+	m := newTestModel(t)
+	a := testApplication("api", application.Healthy, 1, 1)
+	a.Services[0].Selector = map[string]string{"app": "api"}
+	for i := range a.Pods {
+		a.Pods[i].Labels = map[string]string{"app": "api"}
+	}
+	loadApplicationsInto(m, a)
+	m.Update(evidenceLoadedMsg{gen: m.evidence.Start(), context: application.Context{
+		Endpoints: []application.EndpointSet{{Service: "api", Namespace: "default"}},
+	}})
+	loadApplicationsInto(m, a)
+	m.evidenceGoodAt = time.Now().Add(-evidenceTrust - time.Second)
+	m.Update(evidenceLoadedMsg{gen: m.evidence.Start(), err: errors.New("forbidden")})
+	if len(m.recovered) != 0 {
+		t.Errorf("evidence that stopped being believed fixed nothing; recovered %v", m.recovered)
+	}
+
+	// The next read is in flight: the old endpoints are still not believed.
+	m.evidence.Start()
+	loadApplicationsInto(m, a)
+	if m.healthOf(&m.applications()[0]) == application.Down {
+		t.Error("a retry in flight brought back endpoints nobody has seen for minutes")
+	}
+	m.Update(evidenceLoadedMsg{gen: m.evidence.Generation(), err: errors.New("forbidden")})
+	if len(m.recovered) != 0 {
+		t.Errorf("a failing retry announced a recovery: %v", m.recovered)
+	}
+}
+
 func TestASortDoesNotFollowToAnotherKind(t *testing.T) {
 	m := newTestModel(t)
 	loadCatalogInto(m, testCatalog())

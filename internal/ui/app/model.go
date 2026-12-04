@@ -191,10 +191,12 @@ type Model struct {
 	findings map[string][]diagnosis.Diagnosis
 	// lastHealth is each application's health at the previous refresh, for
 	// one cluster; recovered names the ones that went from broken to healthy
-	// since, which Lux says out loud once.
-	lastHealth        map[string]application.Health
-	lastHealthContext string
-	recovered         []string
+	// since, which Lux says out loud once. lastHealthWithEvidence says
+	// whether that health was judged with evidence still believed.
+	lastHealth             map[string]application.Health
+	lastHealthContext      string
+	lastHealthWithEvidence bool
+	recovered              []string
 	// now is the clock Lux's time-of-day lines read; nil means time.Now.
 	now func() time.Time
 	// greeted is set once Lux has said hello, and greeting holds the hello
