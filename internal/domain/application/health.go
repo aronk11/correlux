@@ -38,6 +38,10 @@ func (h Health) String() string {
 
 // severity orders health for "worst first" sorting. Unknown sits above healthy:
 // something Correlux cannot vouch for deserves a look before something it can.
+// Severity is the same order for callers outside the package: higher is
+// worse.
+func (h Health) Severity() int { return h.severity() }
+
 func (h Health) severity() int {
 	switch h {
 	case Down:
@@ -98,6 +102,15 @@ func (a *Application) evaluate() {
 			// an unready pod kept an application degraded for as long as the
 			// garbage collector left it lying there, which can be days.
 			a.Leftover++
+			continue
+		}
+		if !p.DeletingSince.IsZero() && replicated {
+			// On its way out because something asked it to go: a rollout, a
+			// scale-down, a drain. Whether its replacement arrived is what
+			// the replica counts say. Counting the leaving pod as an unready
+			// one turned every application yellow for the grace period of
+			// every rollout. One that never finishes leaving is a finding
+			// (stuckTerminating), not a health state.
 			continue
 		}
 		running++

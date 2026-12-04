@@ -85,6 +85,11 @@ type Workload struct {
 	Failed        bool
 	FailedReason  string
 	FailedMessage string
+	// Version is what this workload's pods run, and VersionLabel its version
+	// label where that differs. See Traits for the same pair on the
+	// application.
+	Version      string
+	VersionLabel string
 	// Completed is a Job that finished successfully.
 	Completed bool
 	// The rest describes a CronJob: its schedule as written, when it last
@@ -197,6 +202,12 @@ type Container struct {
 	// has restarted.
 	LastReason   string
 	LastExitCode int32
+	// LastFinishedAt is when that previous run ended, zero when unknown. It
+	// is what separates a container that was killed a minute ago from one
+	// that was killed last week and has run cleanly since.
+	LastFinishedAt time.Time
+	// StartedAt is when the current run started, zero unless it is running.
+	StartedAt time.Time
 	// OOMKilled is true when this container, or its previous run, was killed
 	// for exceeding its memory limit.
 	OOMKilled bool
@@ -565,7 +576,10 @@ type GitOpsObject struct {
 	// Operation is how the last sync ended ("Succeeded", "Failed", "Error",
 	// "Running") with the controller's message. Automated says whether Argo
 	// syncs by itself, and Errors are its *Error conditions, quoted.
-	Sync             string
+	Sync string
+	// TargetNamespace is where an Argo CD Application deploys to, empty when
+	// it does not name one.
+	TargetNamespace  string
 	Health           string
 	Operation        string
 	OperationMessage string
@@ -815,9 +829,16 @@ type Counts struct {
 
 // Summarise counts applications by health.
 func Summarise(apps []Application) Counts {
+	return SummariseBy(apps, func(a *Application) Health { return a.Health })
+}
+
+// SummariseBy counts applications by a health the caller derives — the one
+// with the diagnosis folded in, where that is what the rows beside the count
+// are showing.
+func SummariseBy(apps []Application, health func(*Application) Health) Counts {
 	c := Counts{Total: len(apps)}
 	for i := range apps {
-		switch apps[i].Health {
+		switch health(&apps[i]) {
 		case Healthy:
 			c.Healthy++
 		case Degraded:

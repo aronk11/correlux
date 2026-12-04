@@ -214,6 +214,16 @@ func (f *Factory) Invalidate(contextName string) {
 //
 // Cloud operators typically call this after loading a new kubeconfig, or when
 // the environment changes (e.g., network connectivity restored).
+// Reload replaces the kubeconfig the clients are built from and drops every
+// cached client, so the next request sees contexts, clusters and credentials
+// as the file now has them.
+func (f *Factory) Reload(raw clientcmdapi.Config) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.raw = raw
+	f.cache = make(map[string]*cached)
+}
+
 func (f *Factory) Reset() {
 	f.mu.Lock()
 	defer f.mu.Unlock()

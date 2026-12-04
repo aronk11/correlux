@@ -366,3 +366,136 @@ func TestImagesAreRecognisedByProjectWhenTheLastSegmentOnlyNamesAPart(t *testing
 		}
 	}
 }
+
+func TestTheVersionIsWhatThePodsRunNotWhatAStaleLabelSays(t *testing.T) {
+	build := func(label, image string) Traits {
+		labels := map[string]string{"app": "api"}
+		if label != "" {
+			labels["app.kubernetes.io/version"] = label
+		}
+		dep := meta("Deployment", "api", labels)
+		s := Snapshot{Workloads: []Workload{{Meta: dep, Desired: 1, Ready: 1, Replicated: true}}}
+		if image != "" {
+			s.Pods = []Pod{{Meta: meta("Pod", "api-0", map[string]string{"app": "api"}), Phase: "Running", Ready: true,
+				Containers: []Container{{Name: "api", Image: image}}}}
+		}
+		return find(t, Group(s), "api").Traits
+	}
+	cases := []struct {
+		name, label, image string
+		version, stale     string
+	}{
+		{"the label was never bumped", "1.0.0", "registry/api:1.9.2", "1.9.2", "1.0.0"},
+		{"they agree", "1.9.2", "registry/api:v1.9.2", "v1.9.2", ""},
+		{"a build suffix is the same version", "1.9.2", "registry/api:1.9.2-alpine", "1.9.2-alpine", ""},
+		{"latest says nothing, the label does", "2.4.1", "registry/api:latest", "2.4.1", ""},
+		{"a commit hash says nothing a person reads", "2.4.1", "registry/api:sha-3f9c2ab", "2.4.1", ""},
+		{"a digest likewise", "2.4.1", "registry/api@sha256:0123456789abcdef", "2.4.1", ""},
+		{"no label", "", "registry/api:1.9.2", "1.9.2", ""},
+		{"nothing running", "1.0.0", "", "1.0.0", ""},
+		{"a date is a version", "1.0", "registry/api:20261101", "20261101", "1.0"},
+	}
+	for _, c := range cases {
+		got := build(c.label, c.image)
+		if got.Version != c.version || got.VersionLabel != c.stale {
+			t.Errorf("%s: version %q (label %q), want %q (label %q)", c.name, got.Version, got.VersionLabel, c.version, c.stale)
+		}
+	}
+}
+
+func TestAReleaseOfSeveralComponentsDoesNotPickOneVersionAtRandom(t *testing.T) {
+	workload := func(name, version string) Workload {
+		return Workload{Meta: meta("Deployment", name, map[string]string{
+			"app.kubernetes.io/instance": "stack", "app.kubernetes.io/version": version}), Desired: 1, Ready: 1, Replicated: true}
+	}
+	oldRun := Workload{Meta: meta("Job", "stack-hook-1", map[string]string{
+		"app.kubernetes.io/instance": "stack", "app.kubernetes.io/version": "0.1"})}
+	oldRun.Owners = []OwnerRef{{Kind: "CronJob", Name: "stack-hook", Controller: true}}
+
+	two := find(t, Group(Snapshot{Workloads: []Workload{workload("grafana", "11.2"), workload("operator", "0.77"), oldRun}}), "stack")
+	if two.Traits.Version != "0.77, 11.2" {
+		t.Errorf("version = %q, want both components and not last night's Job", two.Traits.Version)
+	}
+	many := find(t, Group(Snapshot{Workloads: []Workload{workload("a", "1"), workload("b", "2"), workload("c", "3")}}), "stack")
+	if many.Traits.Version != "mixed" {
+		t.Errorf("version = %q, want mixed", many.Traits.Version)
+	}
+}
+
+func TestArgoCDLabelTrackingIsRecognisedOnceTheApplicationIsKnown(t *testing.T) {
+	build := func(labels map[string]string) []Application {
+		dep := meta("Deployment", "api", labels)
+		return Group(Snapshot{Workloads: []Workload{{Meta: dep, Desired: 1, Ready: 1, Replicated: true}}})
+	}
+	argo := func(name, target string) GitOpsObject {
+		return GitOpsObject{Meta: Meta{Kind: "Application", Name: name, Namespace: "argocd"}, TargetNamespace: target}
+	}
+	tracked := map[string]string{"app.kubernetes.io/instance": "shop", "app.kubernetes.io/managed-by": "Helm"}
+
+	apps := build(tracked)
+	if got := apps[0].Manager; got.Tool != "Helm" || got.Name != "" {
+		t.Fatalf("before the Applications are read the chart's own label is all there is: %+v", got)
+	}
+	AdoptArgoApplications(apps, []GitOpsObject{argo("shop", "payments"), argo("other", "payments")})
+	if got := apps[0].Manager; got.Tool != "Argo CD" || got.Name != "shop" || got.Namespace != "argocd" {
+		t.Errorf("manager = %+v, want the Application that names this instance", got)
+	}
+
+	elsewhere := build(tracked)
+	AdoptArgoApplications(elsewhere, []GitOpsObject{argo("shop", "staging")})
+	if elsewhere[0].Manager.Tool == "Argo CD" {
+		t.Error("an Application that deploys to another namespace is somebody else's")
+	}
+
+	ambiguous := build(tracked)
+	AdoptArgoApplications(ambiguous, []GitOpsObject{argo("shop", "payments"), argo("shop", "")})
+	if ambiguous[0].Manager.Tool == "Argo CD" {
+		t.Error("two Applications that both fit decide nothing")
+	}
+
+	released := build(map[string]string{"app.kubernetes.io/instance": "shop", "helm.toolkit.fluxcd.io/name": "shop"})
+	AdoptArgoApplications(released, []GitOpsObject{argo("shop", "payments")})
+	if released[0].Manager.Tool != "Flux" {
+		t.Errorf("a manager the objects name themselves is never overridden: %+v", released[0].Manager)
+	}
+}
+
+func TestAConfiguredLabelNamesTheApplicationBeforeTheInstanceLabel(t *testing.T) {
+	// Argo CD's label tracking writes the name of a whole app-of-apps into
+	// the instance label of everything it deploys.
+	workload := func(name string) Workload {
+		return Workload{Meta: meta("Deployment", name, map[string]string{
+			"app.kubernetes.io/instance": "team-apps", "app.kubernetes.io/name": name}), Desired: 1, Ready: 1, Replicated: true}
+	}
+	s := Snapshot{Workloads: []Workload{workload("checkout"), workload("cart")}}
+
+	if apps := Group(s); len(apps) != 1 || apps[0].Name != "team-apps" {
+		t.Fatalf("by default the instance label decides: %v", names(apps))
+	}
+	apps := GroupWith(s, Labels{Application: []string{"app.kubernetes.io/name"}})
+	if len(apps) != 2 {
+		t.Fatalf("got %v, want checkout and cart", names(apps))
+	}
+	if got := find(t, apps, "cart").Workloads[0].GroupedBy; got.Key != "app.kubernetes.io/name" || got.Value != "cart" {
+		t.Errorf("the reason must name the label that decided: %+v", got)
+	}
+	custom := GroupWith(Snapshot{Workloads: []Workload{{Meta: meta("Deployment", "x", map[string]string{"acme.io/service": "ledger"}),
+		Desired: 1, Ready: 1, Replicated: true}}}, Labels{Application: []string{"acme.io/service"}})
+	if got := find(t, custom, "ledger").Workloads[0].GroupedBy.Signal; got != SignalConfiguredLabel {
+		t.Errorf("signal = %v, want the configured label", got)
+	}
+}
+
+func TestAPodLeavingOnPurposeDoesNotDegradeItsApplication(t *testing.T) {
+	leaving := pod(false, "Running", "Terminating", 0)
+	leaving.DeletingSince = time.Date(2026, 9, 1, 12, 0, 30, 0, time.UTC)
+	a := app(replicaSet(2, 2), pod(true, "Running", "", 0), pod(true, "Running", "", 0), leaving)
+	if a.Health != Healthy {
+		t.Errorf("health = %v (%s): both replicas are ready and the third pod was asked to go", a.Health, a.Summary)
+	}
+	// Without a controller there is no replacement to count on.
+	bare := app(nil, leaving)
+	if bare.Health == Healthy {
+		t.Error("a bare pod being deleted is not a healthy application")
+	}
+}

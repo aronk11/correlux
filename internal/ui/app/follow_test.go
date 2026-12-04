@@ -322,3 +322,31 @@ func TestACompanionAtItsRootIsRecognisedAndAListIsNot(t *testing.T) {
 		t.Error("the list is not a companion: Esc there goes back as it always did")
 	}
 }
+
+func TestTailingOnePodIgnoresTheApplicationsOtherPods(t *testing.T) {
+	m := newTestModel(t)
+	a := testApplication("payments", application.Healthy, 2, 2)
+	loadApplicationsInto(m, a)
+	tailed := objectRef{Kind: "Pod", Name: a.Pods[0].Name, Namespace: a.Namespace}
+
+	var before subject
+	before.setApp(m, &a)
+	before.setRef(m, tailed)
+
+	scaled := testApplication("payments", application.Healthy, 3, 3)
+	loadApplicationsInto(m, scaled)
+	var after subject
+	after.setApp(m, &scaled)
+	after.setRef(m, tailed)
+	if before.pods != after.pods {
+		t.Errorf("a third pod of the application restarted the log of the first: %q -> %q", before.pods, after.pods)
+	}
+
+	var whole subject
+	whole.setApp(m, &scaled)
+	var wholeBefore subject
+	wholeBefore.setApp(m, &a)
+	if whole.pods == wholeBefore.pods {
+		t.Error("the logs of the whole application must still follow a new pod")
+	}
+}

@@ -56,13 +56,18 @@ func (m *Model) openApplication(name string) tea.Cmd {
 			// changes (ADR 23) — reopening the one already on screen, the way a
 			// lateral return from Diagnosis or Events now does, must not
 			// discard where the user was.
-			if m.selectedApp != a.Key() {
-				m.detailPort.Offset, m.detailPort.Cursor = 0, 0
-			}
+			changed := m.selectedApp != a.Key()
 			m.saveViewportState(m.view)
 			m.selectedApp = a.Key()
 			m.view = viewApplication
-			m.restoreViewportState(viewApplication)
+			if changed {
+				// A place saved inside one application means nothing inside
+				// another: restoring it put the cursor on row five of an
+				// application with three rows, selecting nothing.
+				m.detailPort.Offset, m.detailPort.Cursor = 0, 0
+			} else {
+				m.restoreViewportState(viewApplication)
+			}
 			m.rebuildCommands()
 			// Opening an application is the moment its evidence becomes worth
 			// fetching: the events belong on this screen, and the explanation
@@ -119,18 +124,25 @@ func (m *Model) backToApplications() tea.Cmd {
 	if m.view == viewTable && m.cancelTable != nil {
 		m.cancelTable()
 		m.table.Reset()
+		m.tableLoading, m.loadingMore = false, false
 	}
 	m.stopLogs()
-	m.stopFleet()
+	m.leaveFleet()
 	m.saveViewportState(m.view)
 	m.view = viewApplications
-	m.restoreViewportState(viewApplications)
-	m.detailPort.Offset = 0
 	// A filter typed against a resource table's or the fleet's columns means
 	// nothing against the dashboard's, and carrying it here would silently
 	// hide applications on a comparison the operator never made for this
-	// screen (see openResource).
-	m.clearSearch()
+	// screen (see openResource). It is the screen the filter was typed on
+	// that decides, not the one being left: a table's filter survives a
+	// detour through usage or logs. A filter typed on the dashboard is its
+	// own, and clearing it — after the place was restored — threw away both
+	// the filter and the row.
+	if m.filtering() && m.searchView != viewApplications {
+		m.clearSearch()
+	}
+	m.restoreViewportState(viewApplications)
+	m.detailPort.Offset = 0
 	return nil
 }
 
@@ -354,7 +366,7 @@ func traitNotes(a *application.Application, health application.Health) []string 
 	}
 	add("part of", t.System)
 	add("components", strings.Join(t.Components, ", "))
-	add("version", t.Version)
+	add("version", versionCell(t.Version, t.VersionLabel))
 	add("team", inherited(t.Team, t.TeamFrom))
 	add("env", inherited(t.Environment, t.EnvironmentFrom))
 	if len(labels) > 0 {
@@ -450,6 +462,16 @@ func cronStatus(w *application.Workload, now time.Time) string {
 		parts = append(parts, "last success "+formatAge(w.LastSuccess, now)+" ago")
 	}
 	return strings.Join(parts, " · ")
+}
+
+// versionCell is what runs, with the version label beside it where the two
+// differ. Neither is called wrong: the label may be stale, or may be a
+// chart's own version on purpose, and the reader can tell which.
+func versionCell(version, label string) string {
+	if version == "" || label == "" {
+		return version
+	}
+	return version + " (label: " + label + ")"
 }
 
 func orDash(s string) string {
@@ -665,6 +687,25 @@ func (m *Model) applicationView() (screens.ApplicationData, []objectRef) {
 		}
 		workloads.Rows = append(workloads.Rows, row)
 	}
+	// Each workload's own version, where any of them states one: in a release
+	// of several images it is the only place the versions are told apart.
+	versioned := false
+	for i := range a.Workloads {
+		versioned = versioned || a.Workloads[i].Version != ""
+	}
+	if versioned {
+		const at = 4 // before Status
+		workloads.Columns = append(workloads.Columns[:at], append([]string{"Version"}, workloads.Columns[at:]...)...)
+		for i := range workloads.Rows {
+			w := &a.Workloads[i]
+			cells := workloads.Rows[i].Cells
+			withVersion := make([]string, 0, len(cells)+1)
+			withVersion = append(withVersion, cells[:at]...)
+			withVersion = append(withVersion, orDash(versionCell(w.Version, w.VersionLabel)))
+			withVersion = append(withVersion, cells[at:]...)
+			workloads.Rows[i].Cells = withVersion
+		}
+	}
 
 	pods := detailSection{
 		Title:   "Pods",
@@ -687,8 +728,8 @@ func (m *Model) applicationView() (screens.ApplicationData, []objectRef) {
 		images := "—"
 		if len(p.Containers) > 0 {
 			imageList := make([]string, 0, len(p.Containers))
-			for _, c := range p.Containers {
-				if !c.Init {
+			for j := range p.Containers {
+				if c := &p.Containers[j]; !c.Init {
 					img := c.Image
 					if idx := strings.LastIndex(img, "/"); idx >= 0 {
 						img = img[idx+1:]
@@ -971,5 +1012,33 @@ func formatAge(created, now time.Time) string {
 		return itoa(int(d/(24*time.Hour))) + "d" + itoa(int(d%(24*time.Hour)/time.Hour)) + "h"
 	default:
 		return itoa(int(d/(24*time.Hour))) + "d"
+	}
+}
+
+// detailTarget is the object selected inside the open application.
+func (m *Model) detailTarget() (objectRef, bool) {
+	if m.view != viewApplication {
+		return objectRef{}, false
+	}
+	_, targets := m.applicationView()
+	if m.detailPort.Cursor < 0 || m.detailPort.Cursor >= len(targets) {
+		return objectRef{}, false
+	}
+	return targets[m.detailPort.Cursor], true
+}
+
+// keepDetailTarget puts the selection back on the object it was on after the
+// rows under it changed. An object that is gone leaves the cursor where the
+// viewport clamps it, which is the nearest thing to where it was.
+func (m *Model) keepDetailTarget(ref objectRef) {
+	if m.view != viewApplication {
+		return
+	}
+	_, targets := m.applicationView()
+	for i := range targets {
+		if targets[i].Kind == ref.Kind && targets[i].Name == ref.Name && targets[i].Namespace == ref.Namespace {
+			m.detailPort.Cursor = i
+			return
+		}
 	}
 }

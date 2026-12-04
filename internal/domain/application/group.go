@@ -90,6 +90,7 @@ func Group(s Snapshot) []Application { return GroupWith(s, Labels{}) }
 // GroupWith is Group with an organisation's own label spellings.
 func GroupWith(s Snapshot, labels Labels) []Application {
 	ix := newIndex(s)
+	ix.custom = labels.Application
 	namespaces := make(map[string]Meta, len(s.Namespaces))
 	for _, ns := range s.Namespaces {
 		namespaces[ns.Name] = ns
@@ -111,7 +112,7 @@ func GroupWith(s Snapshot, labels Labels) []Application {
 
 	for i := range s.Workloads {
 		root := ix.root(s.Workloads[i].Meta)
-		if g := group(root.Namespace, appName(root)); g != nil {
+		if g := group(root.Namespace, ix.appName(root)); g != nil {
 			w := s.Workloads[i]
 			w.GroupedBy = ix.reasonFor(w.Meta)
 			g.Workloads = append(g.Workloads, w)
@@ -120,7 +121,7 @@ func GroupWith(s Snapshot, labels Labels) []Application {
 
 	for i := range s.Pods {
 		root := ix.root(s.Pods[i].Meta)
-		if g := group(root.Namespace, appName(root)); g != nil {
+		if g := group(root.Namespace, ix.appName(root)); g != nil {
 			p := s.Pods[i]
 			p.GroupedBy = ix.reasonFor(p.Meta)
 			g.Pods = append(g.Pods, p)
@@ -129,7 +130,7 @@ func GroupWith(s Snapshot, labels Labels) []Application {
 
 	for i := range s.Services {
 		svc := s.Services[i]
-		if g, reason := attachService(groups, &svc); g != nil {
+		if g, reason := attachService(groups, &svc, labels.Application); g != nil {
 			svc.GroupedBy = reason
 			g.Services = append(g.Services, svc)
 		}
@@ -137,7 +138,7 @@ func GroupWith(s Snapshot, labels Labels) []Application {
 
 	for i := range s.Ingresses {
 		ing := s.Ingresses[i]
-		if g, reason := attachIngress(groups, &ing); g != nil {
+		if g, reason := attachIngress(groups, &ing, labels.Application); g != nil {
 			ing.GroupedBy = reason
 			g.Ingresses = append(g.Ingresses, ing)
 		}
@@ -229,8 +230,8 @@ func (a *Application) metas() []Meta {
 //
 // It returns the Reason alongside the Application so the caller can record why,
 // without recomputing which of the two rules actually matched.
-func attachService(groups map[string]*Application, svc *Service) (*Application, Reason) {
-	if key, value, ok := labelNameKV(svc.Meta); ok {
+func attachService(groups map[string]*Application, svc *Service, custom []string) (*Application, Reason) {
+	if key, value, ok := labelNameKV(svc.Meta, custom); ok {
 		if g, exists := groups[svc.Namespace+"/"+value]; exists {
 			return g, Reason{Signal: signalForLabel(key), Key: key, Value: value}
 		}
@@ -285,8 +286,8 @@ func attachService(groups map[string]*Application, svc *Service) (*Application, 
 
 // attachIngress finds the application an ingress belongs to, by label or
 // through the services it routes to.
-func attachIngress(groups map[string]*Application, ing *Ingress) (*Application, Reason) {
-	if key, value, ok := labelNameKV(ing.Meta); ok {
+func attachIngress(groups map[string]*Application, ing *Ingress, custom []string) (*Application, Reason) {
+	if key, value, ok := labelNameKV(ing.Meta, custom); ok {
 		if g, exists := groups[ing.Namespace+"/"+value]; exists {
 			return g, Reason{Signal: signalForLabel(key), Key: key, Value: value}
 		}
@@ -323,6 +324,8 @@ func selects(selector, labels map[string]string) bool {
 // index resolves owner references within a snapshot.
 type index struct {
 	metas map[string]Meta
+	// custom are the label keys configured to name an application.
+	custom []string
 }
 
 func newIndex(s Snapshot) *index {
@@ -401,7 +404,7 @@ func (ix *index) reasonFor(m Meta) Reason {
 	// A label on the object itself outranks an owner reference that could not
 	// be followed, exactly as appName reads root's own label before falling
 	// back to root's controller.
-	if key, value, ok := labelNameKV(m); ok {
+	if key, value, ok := labelNameKV(m, ix.custom); ok {
 		return Reason{Signal: signalForLabel(key), Key: key, Value: value}
 	}
 	if unresolved != "" {
@@ -411,11 +414,11 @@ func (ix *index) reasonFor(m Meta) Reason {
 }
 
 // appName names the application an object belongs to.
-func appName(m Meta) string {
+func (ix *index) appName(m Meta) string {
 	if name, ok := staticPodName(m); ok {
 		return name
 	}
-	if name := labelName(m); name != "" {
+	if name := labelName(m, ix.custom); name != "" {
 		return name
 	}
 	// An unresolved controller names the group better than the object does:
@@ -501,6 +504,57 @@ func argoApplication(m Meta) (name, namespace string, ok bool) {
 	return name, "", true
 }
 
+// AdoptArgoApplications names Argo CD as the manager of the applications it
+// tracks by label.
+//
+// Until version 3 Argo CD's default was to mark what it manages with nothing
+// but app.kubernetes.io/instance set to the Application's name — the same
+// label a Helm chart sets, so the objects alone cannot say who put them
+// there. Such an application read as unmanaged, or as "Helm" with no
+// release, because Argo renders charts with `helm template` and the chart
+// labels survive. What settles it is the Application itself: one whose name
+// is that label's value and whose destination is this namespace.
+//
+// It runs when the evidence arrives, since that is when the Applications are
+// read, and only fills a gap: a manager the objects name themselves is never
+// overridden, and two Applications that both fit decide nothing.
+func AdoptArgoApplications(apps []Application, objects []GitOpsObject) {
+	byName := map[string][]*GitOpsObject{}
+	for i := range objects {
+		if objects[i].Kind == "Application" {
+			byName[objects[i].Name] = append(byName[objects[i].Name], &objects[i])
+		}
+	}
+	if len(byName) == 0 {
+		return
+	}
+	for i := range apps {
+		a := &apps[i]
+		if a.Manager.Known() && (a.Manager.Tool != "Helm" || a.Manager.Name != "") {
+			continue
+		}
+		instance := ""
+		for _, m := range a.metas() {
+			if v := m.Labels["app.kubernetes.io/instance"]; v != "" {
+				instance = v
+				break
+			}
+		}
+		var match *GitOpsObject
+		matches := 0
+		for _, o := range byName[instance] {
+			if o.TargetNamespace == "" || o.TargetNamespace == a.Namespace {
+				match = o
+				matches++
+			}
+		}
+		if instance == "" || matches != 1 {
+			continue
+		}
+		a.Manager = Manager{Tool: "Argo CD", Kind: "Application", Name: match.Name, Namespace: match.Namespace}
+	}
+}
+
 // managerOf reads who deployed an object.
 //
 // Flux is checked before Helm because Flux deploys *through* Helm: a workload
@@ -536,15 +590,22 @@ func firstNonEmpty(values ...string) string {
 }
 
 // labelName reads the application name off the conventional labels.
-func labelName(m Meta) string {
-	_, value, _ := labelNameKV(m)
+func labelName(m Meta, custom []string) string {
+	_, value, _ := labelNameKV(m, custom)
 	return value
 }
 
 // labelNameKV is labelName plus the key that matched, so a caller can say
 // which convention decided — a bare "app" label and an instance label read
 // the same value but must never carry the same weight (ADR 16).
-func labelNameKV(m Meta) (key, value string, ok bool) {
+//
+// custom are an organisation's own keys, read before every built-in one.
+func labelNameKV(m Meta, custom []string) (key, value string, ok bool) {
+	for _, k := range custom {
+		if v := strings.TrimSpace(m.Labels[k]); v != "" {
+			return k, v, true
+		}
+	}
 	for _, k := range groupLabels {
 		if v := strings.TrimSpace(m.Labels[k]); v != "" {
 			return k, v, true
@@ -564,11 +625,13 @@ func signalForLabel(key string) Signal {
 		return SignalK8sAppLabel
 	case "run":
 		return SignalRunLabel
+	case "app":
+		return SignalAppLabel
 	default:
 		if operatorLabels[key] {
 			return SignalOperatorLabel
 		}
-		return SignalAppLabel
+		return SignalConfiguredLabel
 	}
 }
 

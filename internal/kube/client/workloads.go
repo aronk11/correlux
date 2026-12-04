@@ -104,6 +104,14 @@ func applicationsIn(
 	return application.GroupWith(merged, opts.Labels), merged, nil
 }
 
+// Forget drops what was remembered about a cluster between reads, so that the
+// next read asks the cluster.
+func (f *Factory) Forget(contextName string) {
+	if cs, err := f.Clientset(contextName); err == nil {
+		workloads.Forget(cs)
+	}
+}
+
 // Nodes reads a cluster's nodes, which is what the fleet overview needs to say
 // whether a cluster itself is healthy rather than only its applications.
 func (f *Factory) Nodes(ctx context.Context, contextName string) ([]application.Node, error) {

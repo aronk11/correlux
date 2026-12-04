@@ -224,25 +224,8 @@ func Collect(ctx context.Context, cs kubernetes.Interface, opts Options) (applic
 	// them is a list most namespace-scoped accounts are refused, and the
 	// refusal costs a column rather than a warning.
 	g.quiet(func() {
-		if opts.Namespace != "" {
-			ns, err := cs.CoreV1().Namespaces().Get(ctx, opts.Namespace, metav1.GetOptions{})
-			if err == nil {
-				g.collect(func() { snap.Namespaces = append(snap.Namespaces, meta("Namespace", ns.ObjectMeta)) })
-			}
-			return
-		}
-		_, _ = page(ctx, opts, func(ctx context.Context, o metav1.ListOptions) (string, error) {
-			l, err := cs.CoreV1().Namespaces().List(ctx, o)
-			if err != nil {
-				return "", err
-			}
-			g.collect(func() {
-				for i := range l.Items {
-					snap.Namespaces = append(snap.Namespaces, meta("Namespace", l.Items[i].ObjectMeta))
-				}
-			})
-			return l.Continue, nil
-		})
+		namespaces := namespaceLabels(ctx, cs, opts)
+		g.collect(func() { snap.Namespaces = namespaces })
 	})
 
 	gaps, truncated, err := g.wait()

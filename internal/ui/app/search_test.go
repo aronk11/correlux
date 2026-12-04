@@ -195,6 +195,27 @@ func TestFilterDoesNotCarryFromATableToTheDashboard(t *testing.T) {
 	}
 }
 
+func TestATablesFilterDoesNotSurviveADetourToTheDashboard(t *testing.T) {
+	m := newTestModel(t)
+	loadApplicationsInto(m, testApplication("payments", application.Healthy, 1, 1))
+	loadCatalogInto(m, testCatalog())
+	m.openResource("pods")
+	m.Update(tableLoadedMsg{gen: m.table.Generation(), table: manyPods("payments-1", "worker-1")})
+	typeFilter(t, m, "restarts>5")
+	press(t, m, "enter")
+
+	// Usage first, then the usage key again: the screen being left is not
+	// the table, and the filter is still the table's.
+	m.openUsage()
+	m.openUsage()
+	if m.view != viewApplications {
+		t.Fatalf("view = %v, want the dashboard", m.view)
+	}
+	if m.filtering() {
+		t.Errorf("a filter written for the pods table followed a detour onto the dashboard: %q", m.query())
+	}
+}
+
 func TestFilterDoesNotCarryFromTheFleetOverviewToOneKind(t *testing.T) {
 	m := fleetModel(t, "staging")
 	press(t, m, "F")

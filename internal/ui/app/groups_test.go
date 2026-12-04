@@ -3,9 +3,11 @@ package app
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aronk11/correlux/internal/domain/application"
 	kubeclient "github.com/aronk11/correlux/internal/kube/client"
+	"github.com/aronk11/correlux/internal/ui/async"
 )
 
 func roleApp(name string, health application.Health, role, team string) application.Application {
@@ -133,5 +135,36 @@ func TestTheGroupKeyIsNotOfferedWhereThereIsNothingToGroupBy(t *testing.T) {
 	m.cycleGrouping()
 	if m.appGroup != groupNone || !strings.Contains(view(m), "Nothing to group by") {
 		t.Errorf("pressed anyway, it says why nothing happened:\n%s", view(m))
+	}
+}
+
+func TestEvidenceIsKeptFreshOnlyOnceSomebodyAskedForIt(t *testing.T) {
+	m := newTestModel(t)
+	loadApplicationsInto(m, testApplication("api", application.Healthy, 1, 1))
+	if m.evidenceDue() {
+		t.Error("a dashboard nobody asked 'why' on never pays for the evidence")
+	}
+
+	m.Update(evidenceLoadedMsg{gen: m.evidence.Start(), context: application.Context{}})
+	if m.evidenceDue() {
+		t.Error("evidence that has just arrived is not read again on the next tick")
+	}
+	stale := func(age time.Duration) {
+		m.evidence = async.Value[application.Context]{}
+		gen := m.evidence.Start()
+		m.evidence.Succeed(gen, application.Context{})
+		m.evidenceReadAt = time.Now().Add(-age)
+	}
+	stale(evidenceAgeDashboard + time.Second)
+	if !m.evidenceDue() {
+		t.Error("findings on the dashboard must not rest on evidence older than the bound")
+	}
+	stale(evidenceAgeOpen + time.Second)
+	if m.evidenceDue() {
+		t.Error("on the dashboard ten seconds is still fresh")
+	}
+	m.view = viewApplication
+	if !m.evidenceDue() {
+		t.Error("with an application open its events and findings are being read: the bound is shorter")
 	}
 }

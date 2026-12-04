@@ -1,6 +1,7 @@
 package app
 
 import (
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -27,9 +28,20 @@ func (m *Model) rediagnose() {
 	}
 	list := m.apps.Get()
 	evidence := m.evidence.Get()
+	distrusted := m.evidenceDistrusted()
+	if distrusted {
+		// The evidence cannot be read any more and what is left of it is old.
+		// Findings drawn from it would keep an application "down" on the
+		// strength of endpoints nobody has seen for minutes; the pods are
+		// current, and they are what is left to go on.
+		evidence = application.Context{}
+	}
 	// What the ConfigMaps say is added to what the pods say, every time
 	// either arrives: the applications are reloaded on a timer and the
 	// evidence is not, so the join has to be redone here to survive a refresh.
+	// Likewise who manages what: Argo CD's label tracking is only readable
+	// next to the Applications themselves.
+	application.AdoptArgoApplications(apps, evidence.GitOps)
 	if len(evidence.ConfigReferences) > 0 {
 		application.LinkConfigDependencies(apps, evidence.ConfigReferences)
 	}
@@ -48,14 +60,61 @@ func (m *Model) rediagnose() {
 		}
 	}
 	m.findings = findings
-	m.trackRecoveries(apps)
+	m.worstFirst(apps)
+	m.trackRecoveries(apps, !distrusted)
+}
+
+// evidenceDistrusted reports whether the last good evidence is too old to
+// believe while reads of it keep failing. It asks for the error rather than
+// the state: a reload in flight turns Failed into Loading, and the old
+// evidence must not come back for the length of every retry.
+func (m *Model) evidenceDistrusted() bool {
+	return m.evidence.Err() != nil && time.Since(m.evidenceGoodAt) > evidenceTrust
+}
+
+// evidenceTrust is how long the last good evidence is still believed while
+// reads of it fail. Long enough that one timeout does not flip every badge,
+// short enough that a revoked permission does not freeze them.
+const evidenceTrust = 2 * time.Minute
+
+// healthOf is an application's health as the screen states it: what the pods
+// report, with the findings folded in. Everything that names, counts, filters
+// or orders by health goes through it, so no two parts of one screen can
+// disagree about whether something is down.
+func (m *Model) healthOf(a *application.Application) application.Health {
+	return diagnosedHealth(a.Health, m.findingsFor(a.Key()))
+}
+
+// worstFirst re-establishes the dashboard's default order once the findings
+// are known. The applications arrive sorted by what their pods report; an
+// application that is down only because its Service has no endpoints was
+// therefore listed among the healthy ones, in red. The sort is stable and the
+// cursor follows its application, as it does across a reload.
+func (m *Model) worstFirst(apps []application.Application) {
+	sorted := sort.SliceIsSorted(apps, func(i, j int) bool {
+		return m.healthOf(&apps[i]).Severity() > m.healthOf(&apps[j]).Severity()
+	})
+	if sorted {
+		return
+	}
+	selected := make(map[*pane]string, len(m.panes))
+	m.eachPane(func() { selected[m.pane] = m.cursorApplicationKey() })
+	sort.SliceStable(apps, func(i, j int) bool {
+		return m.healthOf(&apps[i]).Severity() > m.healthOf(&apps[j]).Severity()
+	})
+	m.eachPane(func() { m.keepCursorOnApplication(selected[m.pane]) })
 }
 
 // trackRecoveries remembers every application's health and notes the ones
 // that just recovered. The first reading of a cluster recovers nothing: an
 // application that was healthy before Correlux looked has not been fixed.
-func (m *Model) trackRecoveries(apps []application.Application) {
-	if m.lastHealthContext != m.contextName || m.lastHealth == nil {
+// Neither does evidence that stops being believed: a finding that is dropped
+// because nobody can read its endpoints any more was not fixed either, so the
+// readings start over whenever the evidence goes from trusted to not.
+func (m *Model) trackRecoveries(apps []application.Application, withEvidence bool) {
+	dropped := m.lastHealthWithEvidence && !withEvidence
+	m.lastHealthWithEvidence = withEvidence
+	if m.lastHealthContext != m.contextName || m.lastHealth == nil || dropped {
 		m.lastHealthContext = m.contextName
 		m.lastHealth = make(map[string]application.Health, len(apps))
 		for i := range apps {
@@ -273,7 +332,8 @@ func rolloutFinding(findings []diagnosis.Diagnosis) (diagnosis.Diagnosis, bool) 
 
 func logsExist(app *application.Application) bool {
 	for i := range app.Pods {
-		for _, c := range app.Pods[i].Containers {
+		for k := range app.Pods[i].Containers {
+			c := &app.Pods[i].Containers[k]
 			if c.State == "running" || c.State == "terminated" || c.LastReason != "" || c.LastExitCode != 0 {
 				return true
 			}
@@ -288,7 +348,8 @@ func logsExist(app *application.Application) bool {
 // "read the previous run's logs" true rather than assumed.
 func previousRunExists(app *application.Application) bool {
 	for i := range app.Pods {
-		for _, c := range app.Pods[i].Containers {
+		for k := range app.Pods[i].Containers {
+			c := &app.Pods[i].Containers[k]
 			if c.OOMKilled || c.LastExitCode != 0 {
 				return true
 			}

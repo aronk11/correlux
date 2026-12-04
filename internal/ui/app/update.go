@@ -287,12 +287,18 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 	case evidenceLoadedMsg:
 		if m.evidence.Accepts(msg.gen) {
 			m.evidenceLoading = false
+			m.evidenceReadAt = time.Now()
 		}
 		if msg.err != nil {
-			m.evidence.Fail(msg.gen, msg.err)
+			if m.evidence.Fail(msg.gen, msg.err) {
+				// The findings are judged again: evidence that can no longer
+				// be read stops being trusted once it is old enough.
+				m.rediagnose()
+			}
 			return nil
 		}
 		if m.evidence.Succeed(msg.gen, msg.context) {
+			m.evidenceGoodAt = time.Now()
 			// The explanation improves as soon as the evidence lands.
 			m.rediagnose()
 		}
@@ -464,6 +470,45 @@ func (m *Model) autoReloadPanes() []tea.Cmd {
 	return cmds
 }
 
+// How old the evidence may grow while findings drawn from it are on screen.
+//
+// The applications are reloaded every tick and the evidence behind their
+// findings used not to be reloaded at all outside the WHY view. After an hour
+// on the dashboard the pods were a second old and the endpoints, events,
+// nodes and delivery state an hour old, and every finding, every health badge
+// folded from one, every "depends on postgres, which is down" was a statement
+// about a cluster that no longer existed. The evidence is still not read on
+// every tick (ADR 18): it is kept no staler than these bounds, and only once
+// somebody has asked for it.
+const (
+	// An open object is re-read every few seconds rather than every tick:
+	// one GET, but for a document somebody is reading.
+	objectAge = 3 * time.Second
+	// The fleet is re-read at most this often on the timer.
+	fleetAge             = 30 * time.Second
+	evidenceAgeOpen      = 10 * time.Second // an application is open: its events and findings are being read
+	evidenceAgeDashboard = 30 * time.Second // the dashboard: findings fold into health and the detail column
+)
+
+// evidenceDue reports whether the evidence should be read again on this tick.
+func (m *Model) evidenceDue() bool {
+	if m.evidenceLoading {
+		return false
+	}
+	switch m.view {
+	case viewWhy:
+		// The explanation is being read: it follows the cluster tick by tick.
+		return true
+	case viewApplication:
+		return m.evidence.State() != async.Idle && time.Since(m.evidenceReadAt) >= evidenceAgeOpen
+	case viewApplications:
+		// Never loaded, never reloaded: a dashboard nobody asked "why" on
+		// stays as cheap as it always was.
+		return m.evidence.State() != async.Idle && time.Since(m.evidenceReadAt) >= evidenceAgeDashboard
+	}
+	return false
+}
+
 // autoReload refetches what the current view is showing, and only that. The
 // resource catalog and the namespace list do not change on the timescale of a
 // refresh interval, and re-discovering every API group every ten seconds would
@@ -471,15 +516,38 @@ func (m *Model) autoReloadPanes() []tea.Cmd {
 func (m *Model) autoReload() []tea.Cmd {
 	switch m.view {
 	case viewApplications, viewApplication, viewWhy:
-		if m.appsLoading {
-			return nil
+		// Each read is skipped on its own in-flight marker, never on the
+		// other's. The applications are shared by every pane, and a dashboard
+		// in the first pane starts their reload on every tick — which, tested
+		// first, kept a WHY pane beside it from ever reloading its evidence.
+		var cmds []tea.Cmd
+		if !m.appsLoading {
+			cmds = append(cmds, m.loadApplications())
 		}
-		cmds := []tea.Cmd{m.loadApplications()}
-		// The explanation is only worth refreshing where it is being read.
-		if m.view == viewWhy && !m.evidenceLoading {
+		if m.evidenceDue() {
 			cmds = append(cmds, m.loadEvidence())
 		}
 		return cmds
+	case viewObject:
+		// An open object is reloaded like anything else on screen. It was
+		// not: with the timer on and "auto" in the header, its labels,
+		// conditions and YAML stayed as they were when it was opened, beside
+		// a pod list that was half a second old.
+		ref := m.objectTarget
+		if m.objectLoading || ref.empty() || localReport(ref) || ref.Resource == inspectionResource ||
+			ref.Resource == debugResource || ref.Resource == helmResource ||
+			time.Since(m.object.UpdatedAt()) < objectAge {
+			return nil
+		}
+		return []tea.Cmd{m.loadObject()}
+	case viewFleet:
+		// Every cluster again, at the fleet's own pace: it is many requests
+		// to many API servers, and rows that only aged under an "auto" header
+		// were the alternative.
+		if m.fleetBusy() || len(m.fleetMembers) == 0 || time.Since(m.fleetReadAt) < fleetAge {
+			return nil
+		}
+		return []tea.Cmd{m.reloadFleet()}
 	case viewActivity:
 		if m.evidenceLoading {
 			return nil
@@ -489,10 +557,14 @@ func (m *Model) autoReload() []tea.Cmd {
 		// Two requests a tick — the pods, and the nodes with the metrics — and
 		// only while somebody is looking at this screen. The dashboard's own
 		// timer never pays for them.
-		if m.appsLoading || m.usageLoading {
-			return nil
+		var cmds []tea.Cmd
+		if !m.appsLoading {
+			cmds = append(cmds, m.loadApplications())
 		}
-		return []tea.Cmd{m.loadApplications(), m.loadUsage()}
+		if !m.usageLoading {
+			cmds = append(cmds, m.loadUsage())
+		}
+		return cmds
 	case viewTable:
 		// Only the first page is refreshed. Someone who has paged deep into a
 		// large resource would otherwise watch their rows disappear every tick.
@@ -547,23 +619,50 @@ func (m *Model) applyApplications(msg *applicationsLoadedMsg) tea.Cmd {
 	if msg.err != nil {
 		if m.apps.Fail(msg.gen, msg.err) {
 			m.refreshFailures++
+			m.pendingApplication, m.pendingObject = "", objectRef{}
 			m.notice(applicationsNotice(msg.err), theme.StatusCritical)
+			// The header's "connected, 12ms" is from the last probe, which
+			// outside the session screen is the one at start-up. A read that
+			// fails is the moment to ask again, or the header goes on
+			// vouching for a cluster that stopped answering an hour ago.
+			if !m.clusterLoading {
+				return tea.Batch(m.expireNotice(), m.probeCluster())
+			}
 			return m.expireNotice()
 		}
 		return nil
 	}
+	recovered := m.refreshFailures > 0
 	// Every pane with the dashboard open has a cursor to keep on its
-	// application: the list is one, the places in it are several.
+	// application: the list is one, the places in it are several. The same
+	// goes for the object selected inside an open application — its cursor is
+	// a row number, and when the pod above it went away the highlight moved
+	// to a different pod, which is the one `l`, Enter and delete then hit.
 	previous := make(map[*pane]string, len(m.panes))
-	m.eachPane(func() { previous[m.pane] = m.cursorApplicationKey() })
+	selected := make(map[*pane]objectRef, len(m.panes))
+	m.eachPane(func() {
+		previous[m.pane] = m.cursorApplicationKey()
+		if ref, ok := m.detailTarget(); ok {
+			selected[m.pane] = ref
+		}
+	})
 	if !m.apps.Succeed(msg.gen, msg.list) {
 		return nil
 	}
 	m.refreshFailures = 0
 	m.eachPane(func() { m.keepCursorOnApplication(previous[m.pane]) })
 	m.rediagnose()
+	m.eachPane(func() {
+		if ref, ok := selected[m.pane]; ok {
+			m.keepDetailTarget(ref)
+		}
+	})
 	hello := m.greet()
 	cheer := tea.Batch(hello, m.cheerRecoveries())
+	if recovered && !m.clusterLoading {
+		// Reads work again: the header should stop saying they do not.
+		cheer = tea.Batch(cheer, m.probeCluster())
+	}
 	// The usage view is built on this snapshot; a reload of one is a reload of
 	// the other.
 	m.recomputeUsage()
@@ -1291,7 +1390,10 @@ func (m *Model) applyReloadedKubeconfig(msg kubeconfigReloadedMsg) tea.Cmd {
 		return m.expireNotice()
 	}
 	m.kubeconfig = msg.cfg
-	m.factory.Reset()
+	// The clients are built from the kubeconfig the factory holds, so it has
+	// to be given the new one: a context added to the file appeared in the
+	// picker and then failed with "not found in kubeconfig".
+	m.factory.Reload(msg.cfg.Raw())
 
 	if _, ok := m.kubeconfig.Context(m.contextName); !ok {
 		name, err := m.kubeconfig.ResolveStartContext("", "")

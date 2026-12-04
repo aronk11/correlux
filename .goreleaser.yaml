@@ -52,7 +52,7 @@ archives:
     format_overrides:
       - goos: windows
         formats: [zip]
-    files: &archive_files [LICENSE, NOTICE, README.md, docs/air-gapped.md, docs/examples/air-gapped.yaml]
+    files: &archive_files [LICENSE, NOTICE, README.md, docs/guide.md, docs/air-gapped.md, docs/examples/air-gapped.yaml]
 
   - id: kubectl-correlux
     ids: [kubectl-correlux]
@@ -134,6 +134,8 @@ nfpms:
         dst: /usr/share/doc/correlux/NOTICE
       - src: README.md
         dst: /usr/share/doc/correlux/README.md
+      - src: docs/guide.md
+        dst: /usr/share/doc/correlux/guide.md
       - src: docs/air-gapped.md
         dst: /usr/share/doc/correlux/air-gapped.md
 

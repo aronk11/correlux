@@ -243,6 +243,7 @@ func (m *Model) tryRestoreInvestigation() tea.Cmd {
 		cmd = m.backToApplications()
 	}
 	m.search.SetValue(saved.Filter)
+	m.searchView = m.view
 	m.rebuildCommands()
 	return tea.Batch(cmd, m.restoreLayout(saved))
 }

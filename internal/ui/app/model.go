@@ -167,6 +167,8 @@ type Model struct {
 	activeFleetGroup string
 	fleetResults     <-chan fleet.Member
 	fleetGeneration  uint64
+	// fleetReadAt is when the fleet was last asked, for pacing its reload.
+	fleetReadAt time.Time
 	// pendingApplication and pendingObject are opened once the cluster they
 	// belong to has loaded, which is how Enter in the fleet view lands on the
 	// right screen in the right cluster.
@@ -189,10 +191,12 @@ type Model struct {
 	findings map[string][]diagnosis.Diagnosis
 	// lastHealth is each application's health at the previous refresh, for
 	// one cluster; recovered names the ones that went from broken to healthy
-	// since, which Lux says out loud once.
-	lastHealth        map[string]application.Health
-	lastHealthContext string
-	recovered         []string
+	// since, which Lux says out loud once. lastHealthWithEvidence says
+	// whether that health was judged with evidence still believed.
+	lastHealth             map[string]application.Health
+	lastHealthContext      string
+	lastHealthWithEvidence bool
+	recovered              []string
 	// now is the clock Lux's time-of-day lines read; nil means time.Now.
 	now func() time.Time
 	// greeted is set once Lux has said hello, and greeting holds the hello
@@ -227,8 +231,13 @@ type Model struct {
 	// top of one that has not answered yet.
 	appsLoading     bool
 	evidenceLoading bool
-	clusterLoading  bool
-	usageLoading    bool
+	// evidenceReadAt is when the evidence last came back, successfully or
+	// not, which is what its freshness is measured from.
+	evidenceReadAt time.Time
+	// evidenceGoodAt is when it last came back successfully.
+	evidenceGoodAt time.Time
+	clusterLoading bool
+	usageLoading   bool
 
 	// In-flight work, cancelled when it becomes irrelevant.
 	cancelCluster    context.CancelFunc
