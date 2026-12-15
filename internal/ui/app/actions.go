@@ -825,6 +825,7 @@ func (m *Model) rebuildCommands() {
 		}
 	}
 	cmds = append(cmds, m.fluxCommands()...)
+	cmds = append(cmds, m.operationCommands()...)
 	cmds = append(cmds, m.helmCommands()...)
 	cmds = append(cmds, m.debugCommands()...)
 	cmds = append(cmds, m.forwardCommands()...)
@@ -1203,8 +1204,8 @@ func (m *Model) runCommand(id string) tea.Cmd {
 		return m.openDebug(cmd.Arg)
 	case paletteHelm:
 		return m.openHelm(cmd.Arg)
-	case paletteFlux:
-		return m.confirmFlux(cmd.Arg)
+	case paletteOperation:
+		return m.runOperationCommand(cmd.Arg)
 	case paletteOpenContexts:
 		return m.openOverlay(overlayContexts)
 	case paletteOpenNamespaces:

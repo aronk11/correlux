@@ -1121,6 +1121,11 @@ func (m *Model) changeHints() []components.KeyHint {
 			Group: components.HintView, Key: m.keys.Key(ActionRollback), Desc: "Roll back", Priority: 79,
 		})
 	}
+	if _, ok := m.operableSubject(); ok {
+		out = append(out, components.KeyHint{
+			Group: components.HintView, Key: m.keys.Key(ActionOperations), Desc: "Operations", Priority: 83,
+		})
+	}
 	if _, ok := m.deletableTarget(); ok {
 		out = append(out, components.KeyHint{
 			Group: components.HintView, Key: m.keys.Key(ActionDelete), Desc: "Delete", Priority: 52,
@@ -1181,6 +1186,7 @@ func (m *Model) helpTextAt(width int) string {
 			{m.keys.Key(ActionScale), "Scale the selected workload, after confirming the blast radius"},
 			{m.keys.Key(ActionRestart), "Roll the selected workload: every pod replaced as the rollout allows"},
 			{m.keys.Key(ActionRollback), "Roll a Deployment back to an earlier revision, after showing what changes back"},
+			{m.keys.Key(ActionOperations), "Ask the tool behind it: reconcile, suspend or resume Flux, sync Argo CD, promote a Rollout, renew a certificate, roll back a Helm release"},
 			{m.keys.Key(ActionEdit), "Edit the open object in $EDITOR, then review what changed"},
 			{m.keys.Key(ActionDelete), "Delete the selected object, and what Kubernetes deletes with it"},
 			{m.keys.Key(ActionCordon), "Stop the node in hand taking new pods, or let it take them again"},

@@ -214,9 +214,53 @@ rules:
       - kustomize.toolkit.fluxcd.io
       - helm.toolkit.fluxcd.io
       - image.toolkit.fluxcd.io
+      - notification.toolkit.fluxcd.io
     resources: ["*"]
     verbs: ["get", "list", "patch"]
 ```
+
+The other tools behind `O` follow the same rule: the object is read, then
+patched. Add what you use, per namespace, to the same Role or one like it.
+
+```yaml
+  # Argo CD refresh, sync and terminate; Rollouts pause, restart and
+  # terminate; Workflows stop; CronWorkflows suspend.
+  - apiGroups: ["argoproj.io"]
+    resources: ["applications", "applicationsets", "rollouts", "analysisruns", "experiments", "workflows", "cronworkflows"]
+    verbs: ["get", "list", "patch"]
+  # Promote, abort and retry are read by the Rollouts controller from status.
+  - apiGroups: ["argoproj.io"]
+    resources: ["rollouts/status"]
+    verbs: ["patch"]
+  # Renew: cert-manager reads the request from the Certificate's status.
+  - apiGroups: ["cert-manager.io"]
+    resources: ["certificates", "certificates/status"]
+    verbs: ["get", "list", "patch"]
+  - apiGroups: ["external-secrets.io"]
+    resources: ["externalsecrets", "pushsecrets"]
+    verbs: ["get", "list", "patch"]
+  - apiGroups: ["keda.sh"]
+    resources: ["scaledobjects", "scaledjobs"]
+    verbs: ["get", "list", "patch"]
+  # Scan again deletes the report; the operator writes the next one.
+  - apiGroups: ["aquasecurity.github.io"]
+    resources: ["vulnerabilityreports", "exposedsecretreports", "sbomreports", "configauditreports", "rbacassessmentreports"]
+    verbs: ["get", "list", "delete"]
+  # A CronJob's suspend and resume, and running it now.
+  - apiGroups: ["batch"]
+    resources: ["cronjobs"]
+    verbs: ["get", "list", "patch"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create"]
+```
+
+Reconcile with its source also patches the source, which may live in another
+namespace (`flux-system`, usually): the Role is needed there too. An Argo CD
+Application normally lives in Argo CD's own namespace, and `patch` on it is
+the right to deploy whatever the Application points at — grant it as you
+would grant sync in Argo CD's own RBAC. ClusterExternalSecrets and the
+cluster-scoped Trivy reports need a `ClusterRole`.
 
 Two things this Role does not cover, both deliberately:
 

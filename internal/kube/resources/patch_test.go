@@ -27,3 +27,25 @@ func TestFluxMergePatchPreservesScopeAndConflicts(t *testing.T) {
 		t.Fatalf("conflict was not preserved: %v", err)
 	}
 }
+
+func TestSubresourcePatchAndCreateAddressTheRightPath(t *testing.T) {
+	rollouts := Target{GVR: schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "rollouts"}, Namespaced: true}
+	s := newStub(t, `{"apiVersion":"argoproj.io/v1alpha1","kind":"Rollout","metadata":{"name":"api","namespace":"team","resourceVersion":"8"}}`)
+	if _, err := MergePatchSubresource(context.Background(), s.client, rollouts, "team", "api", "status", []byte(`{"status":{"abort":true}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if s.lastURL != "/apis/argoproj.io/v1alpha1/namespaces/team/rollouts/api/status" || s.method != "PATCH" {
+		t.Fatalf("status patch went to %s %s", s.method, s.lastURL)
+	}
+
+	jobs := Target{GVR: schema.GroupVersionResource{Group: "batch", Version: "v1", Resource: "jobs"}, Namespaced: true}
+	s = newStub(t, `{"apiVersion":"batch/v1","kind":"Job","metadata":{"name":"report-manual-1","namespace":"team"}}`)
+	body := `{"apiVersion":"batch/v1","kind":"Job","metadata":{"name":"report-manual-1"}}`
+	obj, err := Create(context.Background(), s.client, jobs, "team", []byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.lastURL != "/apis/batch/v1/namespaces/team/jobs" || s.method != "POST" || s.lastBody != body || obj.Name != "report-manual-1" {
+		t.Fatalf("incorrect create request: %+v", s)
+	}
+}

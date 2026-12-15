@@ -26,6 +26,8 @@ func (m *Model) activeSelector() *components.Selector {
 		return m.sortPicker
 	case overlaySplit:
 		return m.splitPicker
+	case overlayOperations:
+		return m.operationsPicker
 	default:
 		return nil
 	}
@@ -235,6 +237,9 @@ func (m *Model) confirmSelection() tea.Cmd {
 			return nil
 		}
 		return m.openPane(kind, m.pendingSplit)
+	case overlayOperations:
+		m.closeOverlay()
+		return m.chooseOperation(item.ID)
 	case overlaySort:
 		m.closeOverlay()
 		if item.ID == sortDefaultID {
@@ -288,6 +293,12 @@ func (m *Model) overlayRect() layout.Rect {
 		return layout.Overlay(m.screen, layout.OverlayOptions{
 			WidthRatio: 0.5, HeightRatio: 0.5,
 			MinWidth: 44, MaxWidth: 76, MinHeight: 10, MaxHeight: 12,
+		})
+	case overlayOperations:
+		// Wide: each row carries the sentence that says what it does.
+		return layout.Overlay(m.screen, layout.OverlayOptions{
+			WidthRatio: 0.8, HeightRatio: 0.5,
+			MinWidth: 44, MaxWidth: 110, MinHeight: 8, MaxHeight: 14,
 		})
 	case overlaySort:
 		// Shorter than the kind picker: this list is one line per column of

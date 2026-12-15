@@ -111,3 +111,22 @@ func (f *Factory) PatchObject(ctx context.Context, contextName string, res disco
 	}
 	return resources.MergePatch(ctx, cs.Discovery().RESTClient(), resources.Target{GVR: res.GVR, Namespaced: res.Namespaced}, namespace, name, patch)
 }
+
+// PatchSubresource applies a reviewed merge patch to a subresource of one
+// object; an empty subresource is the object itself.
+func (f *Factory) PatchSubresource(ctx context.Context, contextName string, res discovery.Resource, namespace, name, subresource string, patch []byte) (*resources.Object, error) {
+	cs, err := f.Clientset(contextName)
+	if err != nil {
+		return nil, err
+	}
+	return resources.MergePatchSubresource(ctx, cs.Discovery().RESTClient(), resources.Target{GVR: res.GVR, Namespaced: res.Namespaced}, namespace, name, subresource, patch)
+}
+
+// CreateObject posts a new object of one discovered resource.
+func (f *Factory) CreateObject(ctx context.Context, contextName string, res discovery.Resource, namespace string, document []byte) (*resources.Object, error) {
+	cs, err := f.Clientset(contextName)
+	if err != nil {
+		return nil, err
+	}
+	return resources.Create(ctx, cs.Discovery().RESTClient(), resources.Target{GVR: res.GVR, Namespaced: res.Namespaced}, namespace, document)
+}
