@@ -313,6 +313,13 @@ func (m *Model) whyNextActions(app *application.Application) []screens.WhyAction
 			actions = append(actions, screens.WhyAction{Key: key, Text: "roll " + f.Subject.Kind + "/" + f.Subject.Name + " back"})
 		}
 	}
+	// What delivers the application can be asked to act from here: a
+	// suspended Kustomization is resumed, a failed sync started again.
+	if key := m.keys.Key(ActionOperations); key != "" && !m.readOnly() {
+		if ref, ok := m.operableSubject(); ok {
+			actions = append(actions, screens.WhyAction{Key: key, Text: "ask " + app.Manager.Tool + " to act on " + ref.label()})
+		}
+	}
 	return actions
 }
 

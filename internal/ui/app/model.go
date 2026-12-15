@@ -53,6 +53,9 @@ const (
 	overlaySort
 	// overlaySplit chooses what a new pane shows.
 	overlaySplit
+	// overlayOperations lists what the controller behind an object can be
+	// asked to do. Choosing a row leads to the confirmation, never past it.
+	overlayOperations
 )
 
 // viewKind identifies the full-window view behind any overlay.
@@ -309,6 +312,12 @@ type Model struct {
 	restartGen uint64
 	// rollbackGen does the same for a rollback's look-up of the revisions.
 	rollbackGen uint64
+	// operationsGen does the same for the document an operations list is
+	// built from.
+	operationsGen uint64
+	// operations is the list on screen while overlayOperations is open.
+	operations       *operationsMenu
+	operationsPicker *components.Selector
 
 	// The document handed to the user's editor, and what it looked like before
 	// they touched it.
@@ -418,6 +427,8 @@ func New(opts Options) *Model {
 	m.sortPicker = components.NewSelector("Sort by", "Filter columns…", m.filterSortColumns)
 	m.splitPicker = components.NewSelector("Open beside", "Filter…", m.filterSplitChoices)
 	m.splitPicker.EmptyMessage = "Nothing matches."
+	m.operationsPicker = components.NewSelector("Operations", "Filter operations…", m.filterOperations)
+	m.operationsPicker.EmptyMessage = "No operation matches."
 	m.resPicker.EmptyMessage = "No resource kind matches."
 	m.resPicker.Footer = "Enter open   Esc cancel"
 

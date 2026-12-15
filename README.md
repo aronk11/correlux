@@ -66,6 +66,7 @@ correlux doctor             # check kubeconfig, access and terminal
 | `Enter` / `Esc` | Open what is selected / go back one step |
 | `Ctrl+W` | Why is this unhealthy? |
 | `l` | Logs of the pod, workload or application |
+| `O` | Ask the tool behind it: reconcile or suspend Flux, sync Argo CD, promote a Rollout |
 | `I` | Incident layout: why, logs and events side by side |
 | `/` | Filter (`pay`, `restarts>5`, `team=payments`) |
 | `a` | Group by namespace, role, system, team or manager |

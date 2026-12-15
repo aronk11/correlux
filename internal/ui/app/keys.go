@@ -39,6 +39,7 @@ const (
 	ActionDelete          = "delete"
 	ActionRestart         = "workload.restart"
 	ActionRollback        = "workload.rollback"
+	ActionOperations      = "operations"
 	ActionEdit            = "edit"
 	ActionExec            = "exec"
 	ActionCopy            = "copy"
@@ -100,6 +101,7 @@ var DefaultBindings = map[string]string{
 	ActionDelete:          "D",
 	ActionRestart:         "R",
 	ActionRollback:        "U",
+	ActionOperations:      "O",
 	ActionEdit:            "e",
 	ActionExec:            "x",
 	ActionCopy:            "c",
