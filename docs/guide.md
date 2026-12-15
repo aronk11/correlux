@@ -34,6 +34,7 @@ correlux version
 | `U` | Roll a Deployment back to an earlier revision, after showing what changes back |
 | `D` | Delete the selected object, and what Kubernetes deletes with it |
 | `C` | Cordon the node in hand so it takes no new pods, or uncordon it |
+| `O` | Operations of the tool behind it: reconcile, suspend, sync, promote, renew and more |
 | `x` | Open an interactive shell in the pod, or a running pod of the workload |
 | `c` | Copy its namespace/name to the clipboard — YAML, JSON and more are in `Ctrl+P` |
 | `l` | Read the logs of the pod, workload or application in hand |
@@ -638,10 +639,61 @@ The pods already running there keep running: this is not a drain. On a node that
 is already cordoned the same key uncordons it, and the confirmation says which
 of the two it is about to do.
 
+### Asking the controller behind it
+
+A Flux Kustomization is not restarted, it is reconciled; a Rollout is
+promoted; a Certificate is renewed. `O` lists what the controller behind the
+object in hand accepts **in the state the object is in**, and each entry ends
+at the same confirmation as every other change.
+
+```
+Flux · Kustomization/apps
+❯ Filter operations…
+▸ Reconcile now              Asks Flux to apply the source's current revision now…
+  Reconcile with its source  Asks Flux to fetch GitRepository/fleet again first…
+  disruptive Suspend reconciliation  Flux stops applying changes for this object…
+```
+
+The key works on the open object and on the row under the cursor. On the
+dashboard, in an application and in WHY it falls back to whatever delivers the
+application, so "make Flux apply this again" is one key from the application
+that is broken. A suspended object offers only resume; an operation the
+controller would accept and ignore is not listed.
+
+| Tool | Kinds | Operations |
+|------|-------|------------|
+| Flux | sources, Kustomization, HelmRelease, image automation, Receiver, Alert, Provider | Reconcile, reconcile with its source, suspend, resume; a HelmRelease also resets its retries or forces a release |
+| Helm | release | Roll back, upgrade, run tests, uninstall |
+| Argo CD | Application, ApplicationSet | Refresh, hard refresh, sync, sync and prune, terminate a running sync |
+| Argo Rollouts | Rollout, AnalysisRun, Experiment | Promote, promote fully, abort, retry, pause, restart pods, terminate |
+| Argo Workflows | Workflow, CronWorkflow | Stop, terminate; suspend and resume the schedule |
+| cert-manager | Certificate | Renew now |
+| External Secrets | ExternalSecret, ClusterExternalSecret, PushSecret | Refresh or push now |
+| KEDA | ScaledObject, ScaledJob | Pause and resume autoscaling |
+| Trivy Operator | vulnerability, secret, SBOM, config and RBAC reports | Scan again |
+| Kubernetes | CronJob, Deployment | Run now, suspend and resume the schedule; pause and resume a rollout |
+
+Three things are worth knowing before relying on it:
+
+- **A request is not an outcome.** Correlux reports that the controller was
+  asked. Whether it worked is in the object's conditions, which is why the
+  screen reloads afterwards.
+- **GitOps puts things back.** A Kustomization suspended by hand is resumed by
+  the next reconciliation of whatever applies it from Git, and the
+  confirmation says so.
+- **An Argo CD sync from here goes to the Application, not through Argo CD's
+  API server.** It uses the application's own sync options and retry policy.
+  A sync window that denies manual syncs holds the operation rather than
+  refusing it; terminate it from the same list.
+
+None of this needs the tools' CLIs. Helm's release operations are the
+exception and are described [below](#helm-flux-and-argo-cd). The contracts
+and their limits are in [ADR 35](adr/0035-operations-are-controller-contracts.md).
+
 ### Looking without touching
 
 `--read-only`, or `dangerousActions.readOnly: true`, makes the session unable to
-change anything: scale, restart, roll back, edit, delete and cordon are refused
+change anything: scale, restart, roll back, edit, delete, cordon and every operation behind `O` are refused
 with the reason, and so are shells, debug containers and port-forwards, since
 each of those can do what a change can. `readOnlyProduction: true` does the
 same for the contexts marked `PROD` and leaves the others alone;
@@ -834,7 +886,7 @@ to the live objects named in its stored manifest. History entries open the
 selected revision; stored manifests describe that revision, not current state.
 Lists are paged and history shows up to 256 retained revisions.
 
-The release palette offers upgrade with a chart reference (reviewing current values in your
+`O` on a release, or its palette entries, offers upgrade with a chart reference (reviewing current values in your
 editor, then confirming the diff), rollback to a specified revision, chart tests, and uninstall. Every
 operation previews its consequences and cluster through the existing action
 gate. A Flux controller can restore its desired state after a direct Helm
@@ -852,10 +904,12 @@ links follow sources, dependencies, value references, credentials, health
 checks and local managed inventories. Remote-cluster inventories are not
 misrepresented as local resources.
 
-For controllers that support them, the loaded object's palette offers
-reconcile, suspend and resume. HelmReleases additionally offer retry-counter
-reset and forced install/upgrade. These use guarded, conflict-detecting patches;
-controller conditions tell you whether the requested reconciliation completed.
+`O` offers reconcile, reconcile with its source, suspend and resume for the
+kinds whose controller supports them, and for a HelmRelease a retry-counter
+reset and a forced install or upgrade
+([above](#asking-the-controller-behind-it)). These use guarded,
+conflict-detecting patches; controller conditions tell you whether the
+requested reconciliation completed.
 
 **Argo CD:** the Application that deploys an application is read like a Flux
 object, and WHY reports what it says about the delivery — a sync that failed,
@@ -878,8 +932,11 @@ resolve — is a finding with the Gateway's own reason, because such a route
 serves nothing however healthy the pods behind it are. A cluster without the
 Gateway API is asked once and not again.
 
-Argo CD ownership navigation continues to use the generic object inspector.
-See [ADR 24](adr/0024-helm-and-flux-operations.md) for boundaries and rationale.
+Argo CD ownership navigation continues to use the generic object inspector;
+`O` on an Application refreshes or syncs it, and on a Rollout promotes or
+aborts it.
+See [ADR 24](adr/0024-helm-and-flux-operations.md) and
+[ADR 35](adr/0035-operations-are-controller-contracts.md) for boundaries and rationale.
 
 ### Troubleshooting sessions
 
@@ -1192,6 +1249,7 @@ See [ADR 9](adr/0009-accessibility-and-terminal-capabilities.md).
 | — | Zones and node pools, placement and sizing remarks, what the account may do | **done** |
 | — | Argo CD sync state, Argo Rollouts and Gateway API routes | **done** |
 | — | Panes that follow the selection, the incident layout and tabs | **done** |
+| — | Operations for Flux, Argo, cert-manager, External Secrets, KEDA and Trivy behind one key | **done** |
 | 6 | Large-cluster performance work, guided by the benchmarks | planned |
 | 7 | Platform polish across macOS, Linux and Windows | planned |
 

@@ -269,6 +269,12 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 	case restartedMsg:
 		return m.applyRestarted(msg)
 
+	case operationProbedMsg:
+		return m.applyOperationProbe(&msg)
+
+	case operatedMsg:
+		return m.applyOperated(&msg)
+
 	case rollbackPlannedMsg:
 		return m.applyRollbackPlan(&msg)
 
@@ -1238,6 +1244,8 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		return m.restartTarget()
 	case ActionRollback:
 		return m.rollbackTarget()
+	case ActionOperations:
+		return m.operationsTarget()
 	case ActionEdit:
 		if m.view == viewObject {
 			return m.editObject(m.objectTarget)

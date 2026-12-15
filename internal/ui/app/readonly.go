@@ -41,7 +41,7 @@ func (m *Model) refuseReadOnly() (tea.Cmd, bool) {
 // the fleet it chooses clusters, which changes nothing but the config file.
 func (m *Model) writesCluster(action string) bool {
 	switch action {
-	case ActionScale, ActionCordon, ActionDelete, ActionRestart, ActionExec, ActionRollback:
+	case ActionScale, ActionCordon, ActionDelete, ActionRestart, ActionExec, ActionRollback, ActionOperations:
 		return true
 	case ActionEdit:
 		return m.view == viewObject
@@ -54,7 +54,7 @@ func (m *Model) writesCluster(action string) bool {
 // port-forward stay available: none of them changes anything.
 func commandWritesCluster(c *palette.Command) bool {
 	switch c.Action {
-	case paletteScale, paletteCordon, paletteRestart, paletteDelete, paletteEdit, paletteExec, paletteRollback, paletteFlux:
+	case paletteScale, paletteCordon, paletteRestart, paletteDelete, paletteEdit, paletteExec, paletteRollback, paletteOperation:
 		return true
 	case paletteHelm:
 		switch c.Arg {
@@ -93,7 +93,7 @@ func (m *Model) withoutWritingHints(hints []components.KeyHint) []components.Key
 		return hints
 	}
 	refused := map[string]bool{}
-	for _, action := range []string{ActionScale, ActionCordon, ActionDelete, ActionRestart, ActionExec, ActionRollback, ActionEdit} {
+	for _, action := range []string{ActionScale, ActionCordon, ActionDelete, ActionRestart, ActionExec, ActionRollback, ActionOperations, ActionEdit} {
 		if m.writesCluster(action) {
 			refused[m.keys.Key(action)] = true
 		}
