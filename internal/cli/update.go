@@ -34,7 +34,9 @@ func newUpdateCommand(flags *globalFlags) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "update",
 		Short: "Check for a newer Correlux and install it after asking",
-		Args:  cobra.NoArgs,
+		Example: `  correlux update --check   only say whether a newer release exists
+  correlux update           install it, after a confirmation`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := loadConfig(flags.configPath)
 			if err != nil {

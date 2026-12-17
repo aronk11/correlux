@@ -45,6 +45,11 @@ func Execute() int {
 		Short: "A terminal Kubernetes operations UI that shows what matters",
 		Long: "Correlux is a terminal-native Kubernetes operations UI.\n\n" +
 			"It runs against your existing kubeconfig; there is no server, agent or CRD to install.",
+		Example: `  correlux                     open the current kubeconfig context
+  correlux --context prod-eu   another cluster
+  correlux -n payments         one namespace
+  correlux --read-only         look, and refuse every change
+  correlux doctor              check kubeconfig, access and terminal`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Args:          cobra.NoArgs,
@@ -67,6 +72,15 @@ func Execute() int {
 		"disable all release checks and require explicit troubleshooting images")
 	root.PersistentFlags().BoolVar(&flags.readOnly, "read-only", false,
 		"refuse every change to every cluster, and every shell, debug container and port-forward")
+	// Context names come from the kubeconfig on disk: completing them opens no
+	// connection, so pressing Tab never authenticates against anything.
+	_ = root.RegisterFlagCompletionFunc("context", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+		kc, err := kubeconfig.Load(kubeconfig.LoadOptions{ExplicitPath: flags.kubeconfig})
+		if err != nil {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		return kc.Names(), cobra.ShellCompDirectiveNoFileComp
+	})
 
 	root.AddCommand(newVersionCommand())
 	root.AddCommand(newDoctorCommand(&flags))
@@ -80,6 +94,12 @@ func Execute() int {
 			return 130
 		}
 		fmt.Fprintln(os.Stderr, "correlux: "+err.Error())
+		var failed *startupError
+		if errors.As(err, &failed) && failed.hint != "" {
+			fmt.Fprintln(os.Stderr, "  "+failed.hint)
+		} else if hint := usageHint(err); hint != "" {
+			fmt.Fprintln(os.Stderr, "  "+hint)
+		}
 		return 1
 	}
 	return 0
@@ -105,8 +125,9 @@ func prepare(flags globalFlags) (*startup, error) {
 	if err != nil {
 		// Never fall back to online defaults when a requested policy could
 		// not be read. A missing file still yields defaults without error.
-		return nil, err
+		return nil, configError(err, flags.configPath)
 	}
+	warnings = append(warnings, cfg.Warnings...)
 	cfg.AirGapped = cfg.AirGapped || flags.airGapped
 	cfg.Safety.ReadOnly = cfg.Safety.ReadOnly || flags.readOnly
 
@@ -125,12 +146,12 @@ func prepare(flags globalFlags) (*startup, error) {
 		Classifier:   classifier,
 	})
 	if err != nil {
-		return nil, err
+		return nil, kubeconfigError(err)
 	}
 
 	contextName, err := kc.ResolveStartContext(flags.contextName, cfg.Startup.Context)
 	if err != nil {
-		return nil, err
+		return nil, contextError(err)
 	}
 
 	return &startup{

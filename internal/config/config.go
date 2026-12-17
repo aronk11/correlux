@@ -84,6 +84,11 @@ type Config struct {
 
 	// SourcePath records where this config was read from ("" if defaults).
 	SourcePath string `json:"-"`
+
+	// Warnings are values the file set that were not honoured, in words for
+	// the user. A value that is replaced by a default without a word is a
+	// setting somebody believes they have.
+	Warnings []string `json:"-"`
 }
 
 // Labels are an organisation's own label keys, read before the built-in
@@ -327,7 +332,7 @@ func Load(path string) (Config, error) {
 		return cfg, fmt.Errorf("read %s: %w", path, err)
 	}
 	if err := unmarshal(data, &cfg); err != nil {
-		return Default(), fmt.Errorf("parse %s: %w", path, err)
+		return Default(), fmt.Errorf("parse %s: %w", path, explainParseError(err))
 	}
 	if err := validateRegistryMirror(cfg.Debug.RegistryMirror); err != nil {
 		return Default(), fmt.Errorf("parse %s: %w", path, err)
@@ -352,6 +357,7 @@ func (c *Config) normalise() {
 	case "":
 		c.Theme = ThemeAuto
 	default:
+		c.Warnings = append(c.Warnings, fmt.Sprintf("theme %q is not one of auto, dark, light; using auto", c.Theme))
 		c.Theme = ThemeAuto
 	}
 	if len(c.Safety.ProductionPatterns) == 0 {

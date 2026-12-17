@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -35,7 +36,13 @@ func newDoctorCommand(flags *globalFlags) *cobra.Command {
 	return &cobra.Command{
 		Use:   "doctor",
 		Short: "Check kubeconfig, connectivity, permissions and terminal support",
-		Args:  cobra.NoArgs,
+		Long: "Doctor answers \"why does Correlux not work here?\" without opening the UI.\n\n" +
+			"It reads the configuration and the kubeconfig, asks the API server of the chosen\n" +
+			"context what this account may do, and reports what the terminal supports. It changes\n" +
+			"nothing, and exits non-zero when a check fails.",
+		Example: `  correlux doctor
+  correlux doctor --context prod-eu -n payments`,
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			results := runDoctor(cmd.Context(), *flags)
 			printDoctor(cmd.OutOrStdout(), results)
@@ -64,15 +71,23 @@ func runDoctor(ctx context.Context, flags globalFlags) []checkResult {
 
 	s, err := prepare(flags)
 	if err != nil {
-		return append(results, checkResult{
-			name:   "kubeconfig",
-			status: theme.StatusCritical,
-			detail: err.Error(),
-			hint:   "Fix the kubeconfig, or pass --kubeconfig/--context.",
-		})
+		failed := checkResult{name: stageKubeconfig, status: theme.StatusCritical, detail: err.Error()}
+		var stage *startupError
+		if errors.As(err, &stage) {
+			failed.name, failed.hint = stage.stage, stage.hint
+		}
+		return append(results, failed)
 	}
 
-	results = append(results, checkResult{
+	configDetail := "no file; defaults in use"
+	if s.cfg.SourcePath != "" {
+		configDetail = s.cfg.SourcePath
+	}
+	configCheck := checkResult{name: stageConfig, status: theme.StatusHealthy, detail: configDetail}
+	if len(s.warnings) > 0 {
+		configCheck.status, configCheck.hint = theme.StatusWarning, strings.Join(s.warnings, "; ")
+	}
+	results = append(results, configCheck, checkResult{
 		name:   "kubeconfig",
 		status: theme.StatusHealthy,
 		detail: fmt.Sprintf("%d context(s) from %s", len(s.kubeconfig.Contexts), strings.Join(s.kubeconfig.Sources, ", ")),
