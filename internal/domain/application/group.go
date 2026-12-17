@@ -3,6 +3,7 @@ package application
 import (
 	"sort"
 	"strings"
+	"time"
 )
 
 // groupLabels name the application an object belongs to, in the order
@@ -146,7 +147,7 @@ func GroupWith(s Snapshot, labels Labels) []Application {
 
 	out := make([]Application, 0, len(groups))
 	for _, g := range groups {
-		g.finish(labels, namespaces[g.Namespace])
+		g.finish(labels, namespaces[g.Namespace], s.FetchedAt)
 		out = append(out, *g)
 	}
 	linkDependencies(out)
@@ -170,7 +171,7 @@ func sortApplications(apps []Application) {
 }
 
 // finish sorts an application's members and derives its health.
-func (a *Application) finish(labels Labels, namespace Meta) {
+func (a *Application) finish(labels Labels, namespace Meta, now time.Time) {
 	sort.Slice(a.Workloads, func(i, j int) bool { return a.Workloads[i].Name < a.Workloads[j].Name })
 	sort.Slice(a.Pods, func(i, j int) bool { return a.Pods[i].Name < a.Pods[j].Name })
 	sort.Slice(a.Services, func(i, j int) bool { return a.Services[i].Name < a.Services[j].Name })
@@ -203,7 +204,7 @@ func (a *Application) finish(labels Labels, namespace Meta) {
 	}
 
 	a.readTraits(labels, namespace)
-	a.evaluate()
+	a.evaluate(now)
 }
 
 func (a *Application) metas() []Meta {

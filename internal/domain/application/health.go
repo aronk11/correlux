@@ -1,6 +1,10 @@
 package application
 
-import "sort"
+import (
+	"sort"
+	"strings"
+	"time"
+)
 
 // Health is how an application is doing, as far as the cluster's own status
 // fields say. It is deliberately coarse: four states an operator can scan a
@@ -55,17 +59,84 @@ func (h Health) severity() int {
 	}
 }
 
+// startupGrace is how long a pod may take to become ready before its not being
+// ready counts against the application. It is the grace the diagnosis rules
+// give the same pod, so the badge and the explanation cannot disagree about
+// whether a rollout is a fault.
+const startupGrace = time.Minute
+
+// starting reports a pod that is on its way up and has not failed at
+// anything: created or started within the grace, never restarted, and in no
+// state beyond the ones every pod passes through. Without a reference time
+// nothing is starting, because its age cannot be told.
+func (p *Pod) starting(now time.Time) bool {
+	if now.IsZero() || p.Ready || p.Restarts > 0 {
+		return false
+	}
+	switch p.Reason {
+	case "", "ContainerCreating", "PodInitializing":
+	default:
+		return false
+	}
+	since := p.CreatedAt
+	for i := range p.Containers {
+		if p.Containers[i].StartedAt.After(since) {
+			since = p.Containers[i].StartedAt
+		}
+	}
+	return !since.IsZero() && now.Sub(since) < startupGrace
+}
+
+// serves reports a workload kind that is meant to keep running. A Job at zero
+// ready pods is between two states of its work; a Deployment at zero is an
+// outage of whatever it serves.
+func (w *Workload) serves() bool {
+	return w.Replicated && w.Kind != "Job" && w.Kind != "CronJob"
+}
+
+// outage reports a serving workload that wants pods and has none ready, and
+// is not merely on its way up: it was created longer ago than the grace, and
+// its pods are not all still starting.
+func (a *Application) outage(w *Workload, now time.Time) bool {
+	if !w.serves() || w.Desired <= 0 || w.Ready > 0 || w.Paused {
+		return false
+	}
+	if now.IsZero() {
+		return true
+	}
+	if !w.CreatedAt.IsZero() && now.Sub(w.CreatedAt) < startupGrace {
+		return false
+	}
+	if len(w.Selector) == 0 {
+		return true
+	}
+	own, starting := 0, 0
+	for i := range a.Pods {
+		p := &a.Pods[i]
+		if p.Namespace != w.Namespace || !selects(w.Selector, p.Labels) || p.Terminal() || !p.DeletingSince.IsZero() {
+			continue
+		}
+		own++
+		if p.starting(now) {
+			starting++
+		}
+	}
+	return own == 0 || starting < own
+}
+
 // evaluate derives health, replica counts and pod problems from the objects
-// that were grouped into the application.
+// that were grouped into the application. now is when they were read; zero
+// means unknown, and then no pod is given the benefit of being new.
 //
 // The rules are deliberately mechanical. Every one of them is a fact the API
 // server reported, never an inference about causes: an application whose pods
 // are in CrashLoopBackOff is *degraded because two pods are not ready*, and why
 // they crash is a question for the diagnosis engine (SPEC 10).
-func (a *Application) evaluate() {
+func (a *Application) evaluate(now time.Time) {
 	var desired, ready int32
 	replicated := false
-	paused, suspended := 0, 0
+	paused, suspended, stalled := 0, 0, 0
+	var outages []string
 
 	for i := range a.Workloads {
 		w := &a.Workloads[i]
@@ -75,18 +146,24 @@ func (a *Application) evaluate() {
 		if w.Suspended {
 			suspended++
 		}
+		if w.Stalled {
+			stalled++
+		}
 		if !w.Replicated {
 			continue
 		}
 		replicated = true
 		desired += w.Desired
 		ready += min32(w.Ready, w.Desired)
+		if a.outage(w, now) {
+			outages = append(outages, w.Kind+" "+w.Name)
+		}
 	}
 
 	problems := map[string]int{}
 	// Counted as int32 because that is what a replica count is: converting a
 	// pod tally into one would be a conversion the compiler cannot vouch for.
-	var running, notReady int32
+	var running, notReady, starting int32
 	for i := range a.Pods {
 		p := &a.Pods[i]
 		a.Restarts += p.Restarts
@@ -114,6 +191,15 @@ func (a *Application) evaluate() {
 			continue
 		}
 		running++
+		if p.starting(now) {
+			// On its way up, and nothing has gone wrong with it yet. A surge
+			// pod creating its container is what every rollout looks like;
+			// calling it a problem turned every deploy yellow. Whether
+			// capacity is actually missing meanwhile is what the replica
+			// counts say.
+			starting++
+			continue
+		}
 		if !p.Ready {
 			notReady++
 		}
@@ -126,7 +212,7 @@ func (a *Application) evaluate() {
 	// are the only thing that can be counted for it.
 	if !replicated {
 		desired = running
-		ready = running - notReady
+		ready = running - notReady - starting
 	}
 
 	a.DesiredPods, a.ReadyPods = desired, ready
@@ -139,9 +225,12 @@ func (a *Application) evaluate() {
 		replicated: replicated,
 		pods:       running,
 		notReady:   notReady,
+		starting:   starting,
+		outages:    outages,
 		problems:   len(problems) > 0,
 		paused:     paused,
 		suspended:  suspended,
+		stalled:    stalled,
 		workloads:  len(a.Workloads),
 	})
 }
@@ -153,6 +242,14 @@ type state struct {
 	problems          bool
 	paused, suspended int
 	workloads         int
+	// starting counts pods on their way up within the grace, which are
+	// neither ready nor a fault.
+	starting int32
+	// outages names the serving workloads that want pods, have none ready
+	// and are past starting.
+	outages []string
+	// stalled counts workloads whose controller gave up on a rollout.
+	stalled int
 	// failedJob names the most recent Job when the controller gave up on it.
 	failedJob string
 	// replicated is false when no workload in the application declares a
@@ -167,12 +264,19 @@ func classify(s state) (Health, string) {
 	// every paused-but-fully-ready Deployment as degraded would train users to
 	// ignore the colour.
 	note := ""
+	if s.starting > 0 {
+		note = ", " + itoa(int(s.starting)) + " starting"
+	}
+	if s.stalled > 0 {
+		note += ", rollout stalled"
+	}
 	if s.paused > 0 {
-		note = ", rollout paused"
+		note += ", rollout paused"
 	}
 	if s.suspended > 0 {
-		note = ", suspended"
+		note += ", suspended"
 	}
+	counts := replicaSummary(s.ready, s.desired)
 
 	switch {
 	case s.workloads == 0 && s.pods == 0:
@@ -188,22 +292,54 @@ func classify(s state) (Health, string) {
 		// Scaled to zero on purpose. Calling that "down" would cry wolf on
 		// every deliberately idle workload in the cluster.
 		return Unknown, "scaled to zero"
+	case s.desired > 0 && s.ready == 0 && s.startingUp():
+		// Nothing is ready, and nothing has had the time to be. A deployment
+		// applied ten seconds ago is not an outage; one that is still at zero
+		// after the grace is, and the next read says so.
+		return Degraded, "starting, " + counts + strings.TrimPrefix(note, ", "+itoa(int(s.starting))+" starting")
 	case s.desired > 0 && s.ready == 0:
-		return Down, replicaSummary(s.ready, s.desired) + note
-	case s.ready < s.desired, s.notReady > 0, s.problems:
+		return Down, counts + note
+	case len(s.outages) > 0:
+		// Part of the application is gone although the rest answers. Three
+		// ready frontends do not make a shop whose database has no pod
+		// degraded: whatever that workload serves is down, and the row has to
+		// say which one rather than hide it in "3 of 4".
+		return Down, outageSummary(s.outages) + "; " + counts + " overall" + note
+	case s.ready < s.desired, s.notReady > 0, s.problems, s.stalled > 0:
 		// A workload can report every replica ready while a pod underneath it
 		// is not — the controller's status lags, or a node stopped reporting.
 		// Saying "3 of 3 pods ready" next to a degraded badge would read as a
 		// bug in Correlux rather than a state of the cluster.
-		summary := replicaSummary(s.ready, s.desired)
+		summary := counts
 		if s.ready >= s.desired && s.notReady > 0 {
 			summary = itoa(int(s.ready)) + " of " + itoa(int(s.desired)) + " desired replicas ready; " +
 				itoa(int(s.notReady)) + " rollout" + notReadyPhrase(s.notReady)
 		}
 		return Degraded, summary + note
 	default:
-		return Healthy, replicaSummary(s.ready, s.desired) + note
+		return Healthy, counts + note
 	}
+}
+
+// startingUp reports that the only reason nothing is ready is that nothing
+// has had time to be: no workload is past its grace at zero, no pod is unready
+// beyond it, and none is in a state worth naming.
+func (s state) startingUp() bool {
+	if len(s.outages) > 0 || s.notReady > 0 || s.problems {
+		return false
+	}
+	// With a replica count, a workload past its grace with no starting pod is
+	// in outages already. Without one, something has to actually be starting.
+	return s.replicated || s.starting > 0
+}
+
+// outageSummary names the workloads with nothing ready: one by name, more by
+// the first and a count, because the row has one line.
+func outageSummary(names []string) string {
+	if len(names) == 1 {
+		return names[0] + " has no ready pods"
+	}
+	return names[0] + " and " + itoa(len(names)-1) + " more have no ready pods"
 }
 
 // latestJobFailed reports the newest Job of the application when its
