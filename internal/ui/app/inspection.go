@@ -266,7 +266,7 @@ func (m *Model) reportKey(ref objectRef) string {
 	return m.contextName + "\x00" + string(raw)
 }
 func localReport(ref objectRef) bool {
-	return ref.Resource == inspectionResource && (ref.InspectionMode == "timeline" || ref.InspectionMode == "snapshot-diff" || ref.InspectionMode == "fleet-comparison" || ref.InspectionMode == "snapshot-file")
+	return ref.Resource == inspectionResource && (ref.InspectionMode == "timeline" || ref.InspectionMode == "snapshot-diff" || ref.InspectionMode == "fleet-comparison" || ref.InspectionMode == "snapshot-file" || ref.InspectionMode == kubectlMode)
 }
 func (m *Model) showReport(ref objectRef, report inspection.Report) tea.Cmd {
 	if m.localReports == nil {

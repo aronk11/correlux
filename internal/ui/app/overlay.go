@@ -139,6 +139,12 @@ func (m *Model) handleOverlayKey(keystroke, text string) (tea.Cmd, bool) {
 		}
 		return m.confirmSelection(), true
 	case "tab", "ctrl+t":
+		if m.overlay == overlayPrompt && m.promptKubectl {
+			if keystroke == "tab" {
+				return m.completeKubectl(), true
+			}
+			return nil, true
+		}
 		// Picking is Tab rather than Space: the list has a filter in it, and a
 		// space belongs to whoever is typing a cluster name.
 		if m.overlay == overlayFleetPicker {
@@ -172,6 +178,9 @@ func (m *Model) handleOverlayKey(keystroke, text string) (tea.Cmd, bool) {
 		}
 		return nil, true
 	case overlayPrompt:
+		if m.promptKubectl && m.kubectlHistoryKey(keystroke) {
+			return nil, true
+		}
 		changed, handled := m.promptInput.HandleKey(keystroke, text)
 		if changed {
 			m.promptError = ""

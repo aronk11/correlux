@@ -48,6 +48,7 @@ const (
 	paletteCopyYAML         palette.ActionID = "copy.yaml"
 	paletteCopyJSON         palette.ActionID = "copy.json"
 	paletteCopyKubectl      palette.ActionID = "copy.kubectl"
+	paletteKubectl          palette.ActionID = "kubectl"
 	paletteCopyLogs         palette.ActionID = "copy.logs"
 	paletteCopyTable        palette.ActionID = "copy.table"
 	paletteLogs             palette.ActionID = "logs"
@@ -392,6 +393,34 @@ func (m *Model) rebuildCommands() {
 		})
 	}
 
+	if lines := m.kubectlEquivalent(); len(lines) > 0 {
+		title := "Copy the equivalent kubectl command"
+		if len(lines) > 1 {
+			title = "Copy the equivalent kubectl commands"
+		}
+		cmds = append(cmds, palette.Command{
+			ID:       "cmd.copy.kubectl",
+			Action:   paletteCopyKubectl,
+			Title:    title,
+			Subtitle: clipTo(lines[0], 60, 1),
+			Category: "Copy",
+			Keywords: []string{"copy", "clipboard", "kubectl", "command", "export", "share", "runbook"},
+			Weight:   62,
+			Enabled:  true,
+		})
+	}
+	cmds = append(cmds, palette.Command{
+		ID:       "cmd.kubectl",
+		Action:   paletteKubectl,
+		Title:    "Run a kubectl command",
+		Subtitle: "in " + m.contextName + ", " + m.scopeLabel() + ", with completion",
+		Category: "Inspect",
+		Keywords: []string{"kubectl", "command", "shell", "run", "prompt", "cli", "terminal"},
+		Shortcut: m.keys.Key(ActionKubectl),
+		Weight:   60,
+		Enabled:  true,
+	})
+
 	if target, title, ok := m.execTarget(); ok {
 		cmds = append(cmds, palette.Command{
 			ID:       "cmd.exec",
@@ -647,16 +676,6 @@ func (m *Model) rebuildCommands() {
 					Category: "Copy",
 					Keywords: []string{"copy", "clipboard", "json", "raw"},
 					Weight:   63,
-					Enabled:  true,
-				},
-				palette.Command{
-					ID:       "cmd.copy.kubectl",
-					Action:   paletteCopyKubectl,
-					Title:    "Copy the equivalent kubectl command",
-					Subtitle: kubectlGet(m, m.objectTarget),
-					Category: "Copy",
-					Keywords: []string{"copy", "clipboard", "kubectl", "command"},
-					Weight:   62,
 					Enabled:  true,
 				},
 			)
@@ -1290,6 +1309,8 @@ func (m *Model) runCommand(id string) tea.Cmd {
 		return m.copyObjectJSON()
 	case paletteCopyKubectl:
 		return m.copyKubectlCommand()
+	case paletteKubectl:
+		return m.openKubectl()
 	case paletteCopyLogs:
 		return m.copyVisibleLogs()
 	case paletteCopyTable:

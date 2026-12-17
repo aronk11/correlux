@@ -69,7 +69,14 @@ func (m *Model) askScale(ref objectRef) tea.Cmd {
 // refreshPrompt keeps the note under the input true as the value is typed, so
 // the consequence is visible before Enter rather than after it.
 func (m *Model) refreshPrompt() {
-	if m.overlay != overlayPrompt || m.promptRef.empty() {
+	if m.overlay != overlayPrompt {
+		return
+	}
+	if m.promptKubectl {
+		m.refreshKubectl()
+		return
+	}
+	if m.promptRef.empty() {
 		return
 	}
 	if m.promptRefresh != nil {
@@ -97,6 +104,11 @@ func (m *Model) acceptPrompt() tea.Cmd {
 func (m *Model) cancelPrompt() {
 	m.promptAccept = nil
 	m.promptRefresh = nil
+	if m.promptKubectl {
+		m.promptKubectl = false
+		m.promptInput.Placeholder = ""
+		m.kubectl.choices, m.kubectl.index, m.kubectl.shown = nil, -1, ""
+	}
 	m.promptRef = objectRef{}
 	m.promptTitle, m.promptNote, m.promptError = "", "", ""
 	m.promptInput.Reset()

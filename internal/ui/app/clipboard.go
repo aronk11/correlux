@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/aronk11/correlux/internal/domain/decode"
+	"github.com/aronk11/correlux/internal/domain/kubectl"
 	"github.com/aronk11/correlux/internal/kube/logs"
 	"github.com/aronk11/correlux/internal/kube/resources"
 	"github.com/aronk11/correlux/internal/ui/theme"
@@ -127,11 +128,16 @@ func (m *Model) copyObjectJSON() tea.Cmd {
 // kubectl, so a Correlux session someone else is on can be handed a command
 // line instead of a namespace and a name.
 func (m *Model) copyKubectlCommand() tea.Cmd {
-	if m.objectTarget.empty() {
-		m.notice("Nothing to copy here", theme.StatusWarning)
+	lines := m.kubectlEquivalent()
+	if len(lines) == 0 {
+		m.notice("This screen has no single kubectl command behind it", theme.StatusWarning)
 		return m.expireNotice()
 	}
-	return m.copy("the kubectl command", kubectlGet(m, m.objectTarget))
+	label := "the kubectl command"
+	if len(lines) > 1 {
+		label = itoa(len(lines)) + " kubectl commands"
+	}
+	return m.copy(label, strings.Join(lines, "\n"))
 }
 
 // kubectlGet renders the kubectl command that reads ref the way Correlux just
@@ -142,11 +148,7 @@ func kubectlGet(m *Model, ref objectRef) string {
 	if res, ok := m.resourceFor(ref); ok {
 		kind = res.Plural()
 	}
-	cmd := "kubectl --context " + m.contextName + " get " + kind + " " + ref.Name
-	if ref.Namespace != "" {
-		cmd += " -n " + ref.Namespace
-	}
-	return cmd + " -o yaml"
+	return kubectl.Line(m.kubectlScope(), kubectl.Get(kind, ref.Name, ref.Namespace))
 }
 
 // copyVisibleLogs copies exactly the lines the log view has loaded.

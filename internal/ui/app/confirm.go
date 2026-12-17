@@ -164,10 +164,15 @@ func (m *Model) renderPrompt(width, height int) string {
 		b.WriteString("\n" + m.theme.Muted.Width(width).Render(m.promptNote))
 	}
 	b.WriteString("\n\n" + m.promptInput.Render(m.theme, width, true))
+	b.WriteString(m.renderKubectlChoices(width))
 	if m.promptError != "" {
 		b.WriteString("\n" + m.theme.Warning.Width(width).Render(m.promptError))
 	}
-	b.WriteString("\n\n" + m.theme.Muted.Render("Enter continue   Esc cancel"))
+	footer := "Enter continue   Esc cancel"
+	if m.promptKubectl {
+		footer = "Enter run   Tab complete   ↑↓ history   Esc cancel"
+	}
+	b.WriteString("\n\n" + m.theme.Muted.Render(footer))
 	return clipTo(b.String(), width, height)
 }
 

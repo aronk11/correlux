@@ -549,6 +549,13 @@ func (m *Model) statusData() components.StatusData {
 			{Key: "Enter", Desc: "Continue", Priority: 90},
 			{Key: "Esc", Desc: "Cancel", Priority: 90},
 		}
+		if m.promptKubectl {
+			hints = []components.KeyHint{
+				{Key: "Enter", Desc: "Run", Priority: 90},
+				{Key: "Tab", Desc: "Complete", Priority: 85},
+				{Key: "Esc", Desc: "Cancel", Priority: 90},
+			}
+		}
 	case overlayFleetPicker:
 		hints = []components.KeyHint{
 			{Key: "↑↓", Desc: "Clusters", Priority: 90},
@@ -1191,6 +1198,7 @@ func (m *Model) helpTextAt(width int) string {
 			{m.keys.Key(ActionDelete), "Delete the selected object, and what Kubernetes deletes with it"},
 			{m.keys.Key(ActionCordon), "Stop the node in hand taking new pods, or let it take them again"},
 			{m.keys.Key(ActionExec), "Open an interactive shell in the pod, or a running pod of the workload"},
+			{m.keys.Key(ActionKubectl), "Run a kubectl command here, with completion on Tab; the palette also copies the kubectl command behind the current screen"},
 		}},
 		{"Logs", [][2]string{
 			{m.keys.Key(ActionFollow), "Follow new output, or pause to read what is there"},

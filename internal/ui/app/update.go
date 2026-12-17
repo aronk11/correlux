@@ -287,6 +287,11 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 	case editFinishedMsg:
 		return m.applyEditedBuffer(msg)
 
+	case kubectlCompletedMsg:
+		return m.applyKubectlCompleted(msg)
+	case kubectlFinishedMsg:
+		return m.applyKubectlFinished(msg)
+
 	case editedMsg:
 		return m.applyEdited(msg)
 
@@ -1253,6 +1258,8 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case ActionExec:
 		return m.openExec()
+	case ActionKubectl:
+		return m.openKubectl()
 	case ActionCopy:
 		return m.copyPrimary()
 	case ActionFollow:

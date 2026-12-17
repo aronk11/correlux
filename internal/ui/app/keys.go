@@ -42,6 +42,7 @@ const (
 	ActionOperations      = "operations"
 	ActionEdit            = "edit"
 	ActionExec            = "exec"
+	ActionKubectl         = "kubectl"
 	ActionCopy            = "copy"
 	ActionLogs            = "logs"
 	ActionUsage           = "usage"
@@ -104,6 +105,7 @@ var DefaultBindings = map[string]string{
 	ActionOperations:      "O",
 	ActionEdit:            "e",
 	ActionExec:            "x",
+	ActionKubectl:         ":",
 	ActionCopy:            "c",
 	ActionLogs:            "l",
 	ActionUsage:           "u",

@@ -305,6 +305,10 @@ type Model struct {
 	// promptRefresh, when set, rewrites the note as the value is typed. Nil
 	// means the replica prompt's own note.
 	promptRefresh func(*Model)
+	// promptKubectl marks the prompt as the kubectl one, which completes on
+	// Tab, recalls with the arrows and lists candidates under the input.
+	promptKubectl bool
+	kubectl       kubectlPrompt
 
 	// restartGen retires the answer to a restart's look-up. The document is
 	// read before the confirmation is offered, and one that arrives for an
