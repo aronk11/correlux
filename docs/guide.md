@@ -36,7 +36,8 @@ correlux version
 | `C` | Cordon the node in hand so it takes no new pods, or uncordon it |
 | `O` | Operations of the tool behind it: reconcile, suspend, sync, promote, renew and more |
 | `x` | Open an interactive shell in the pod, or a running pod of the workload |
-| `c` | Copy its namespace/name to the clipboard — YAML, JSON and more are in `Ctrl+P` |
+| `:` | Run a kubectl command here, with kubectl's own completion on `Tab` |
+| `c` | Copy its namespace/name to the clipboard — YAML, JSON, the kubectl command and more are in `Ctrl+P` |
 | `l` | Read the logs of the pod, workload or application in hand |
 | `u` | Where the pods are, and what they use against what they asked for |
 | `E` | Recent Kubernetes Events in the active scope, newest first |
@@ -111,6 +112,19 @@ STATUS      APPLICATION  PODS   AGE    DETAIL
 ✓ healthy   api          12/12  9d
 ✓ healthy   frontend     6/6    9d
 ```
+
+The four states are read from what the cluster reports, never guessed:
+
+| State | Means |
+|-------|-------|
+| `healthy` | Every wanted replica is ready. A pod still starting during a rollout is named ("1 starting") and does not change the state. |
+| `degraded` | Serving, but not fully: replicas missing, a pod not ready after its first minute, a pod in a state worth naming, a rollout its controller gave up on. Also an application applied seconds ago, shown as "starting". |
+| `down` | Nothing is ready although something should be, or one of its workloads has no ready pod at all. That workload is named: "Deployment db has no ready pods; 3 of 4 pods ready overall". |
+| `unknown` | Nothing to judge: scaled to zero on purpose, a CronJob between runs. |
+
+A pod gets one minute to become ready before it counts against its
+application, the same minute WHY gives it, so a deploy does not turn the
+dashboard yellow ([ADR 37](adr/0037-health-waits-for-a-start-and-names-an-outage.md)).
 
 Where the table leaves room, a **NEEDS ATTENTION** strip under it names each
 unhealthy application's leading finding and its cause — the WHY engine's first
@@ -707,6 +721,50 @@ before a request leaves the machine, so it is true even of a code path that
 forgot to ask ([ADR 28](adr/0028-read-only-contexts.md)). It does not
 replace RBAC — the same credentials still write from `kubectl`.
 
+### kubectl, from here
+
+Two things for the moment you want the command rather than the screen.
+
+**The command behind a screen.** `Ctrl+P`, "Copy the equivalent kubectl
+command". The dashboard and an application give a `get` of their workloads, a
+resource table its list, an object its `get -o yaml`, and the log view one
+`logs` per container with the switches you have on:
+
+```
+kubectl --context prod-eu logs payments-7d8f-0 -n payments -c app --previous
+```
+
+The context is always in it, so the command means the same thing in a
+colleague's shell as it did on your screen.
+
+**A prompt.** `:` opens one in the session's cluster and namespace:
+
+```
+kubectl · prod-eu
+kubectl --context prod-eu get pods -n payments -l app=api
+
+❯ get pods -l app=api
+```
+
+- `Tab` completes with kubectl's own candidates: verbs, kinds, flags, and the
+  names in the namespace the command will run in. `Tab` again walks them.
+- `↑` and `↓` recall what you ran in this session.
+- The line above the input is the command exactly as it will run. Type `-n`
+  or `-A` yourself and the session's namespace is not added.
+- A command that reads runs at once. Its output opens as a report you can
+  scroll, filter and copy; `Esc` returns to where you were.
+- A command that may change the cluster asks first, on the same confirmation
+  as every other change, and in production you type the cluster's name. A
+  read-only context runs reads and refuses the rest.
+- It is not a shell: no pipes, no `$VARIABLES`. `--context`, `--kubeconfig`
+  and `kubectl config` are refused, because the session has chosen its cluster
+  and Correlux never rewrites your kubeconfig. Commands that keep the terminal
+  (`exec -it`, `edit`, `port-forward`, `logs -f`, `-w`) are declined; use `x`,
+  `e`, the port-forward command and `l` then `f` instead.
+
+The prompt needs `kubectl` on your `PATH`; nothing else in Correlux does
+([ADR 36](adr/0036-kubectl-prompt-and-named-kubeconfig.md)).
+
 ### Several clusters at once
 
 `F` opens the fleet: every cluster you chose, read in parallel, with what is
@@ -1203,6 +1261,7 @@ keybindings:
   scale: S
   workload.rollback: U
   exec: x
+  kubectl: ":"
   copy: c
   logs: l
   logs.follow: f

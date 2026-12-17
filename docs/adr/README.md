@@ -41,6 +41,8 @@ Michael Nygard's: context, decision, consequences.
 | [33](0033-panes-and-tabs.md) | Panes follow the selection beside them, and tabs hold whole investigations | accepted |
 | [34](0034-what-is-on-screen-stays-true.md) | What is on screen stays true over a long session | accepted |
 | [35](0035-operations-are-controller-contracts.md) | Operations are a table of controller contracts, behind one key | accepted |
+| [36](0036-kubectl-prompt-and-named-kubeconfig.md) | kubectl runs from a prompt, through the gate, on the session's own kubeconfig files | accepted |
+| [37](0037-health-waits-for-a-start-and-names-an-outage.md) | Health gives a starting pod its minute, and a workload with nothing ready is down | accepted |
 
 
 ## Adding one

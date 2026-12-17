@@ -61,6 +61,10 @@ correlux --read-only        # look, and refuse every change
 correlux doctor             # check kubeconfig, access and terminal
 ```
 
+If it does not start, `correlux doctor` says which part failed and what to do.
+Shell completion, including context names: `correlux completion bash|zsh|fish|powershell`
+(`correlux completion zsh --help` shows where to put it).
+
 | Key | What it does |
 |-----|--------------|
 | `Enter` / `Esc` | Open what is selected / go back one step |
@@ -72,6 +76,7 @@ correlux doctor             # check kubeconfig, access and terminal
 | `a` | Group by namespace, role, system, team or manager |
 | `u` | Where the pods are and what they use |
 | `F` | Several clusters at once |
+| `:` | Run a kubectl command here, with completion on `Tab` |
 | `Ctrl+P` | Every command, by name |
 | `?` | All keys |
 
@@ -94,6 +99,9 @@ You do not need to remember these. `Ctrl+P` finds everything.
 - **Changes behind a confirmation.** Scale, edit, restart, roll back, delete
   and cordon each state what they will do and name the cluster. Production
   asks you to type its name. [More](docs/guide.md#changing-something)
+- **kubectl when you want it.** Every screen exports the kubectl command
+  behind it, and `:` runs one in the session's cluster and namespace with
+  kubectl's own completion. [More](docs/guide.md#kubectl-from-here)
 - **Several clusters.** One table for the clusters you choose, including
   version drift between them. [More](docs/guide.md#several-clusters-at-once)
 - **Custom resources.** Every kind the API server serves, with its own
@@ -115,6 +123,7 @@ every option.
 | [User guide](docs/guide.md) | Every screen and key |
 | [Permissions](docs/rbac.md) | The RBAC roles Correlux needs |
 | [Air-gapped use](docs/air-gapped.md) | Installing and running offline |
+| [Security software](docs/security-software.md) | Every file and program Correlux touches, for allow-listing |
 | [Verifying releases](docs/verifying-releases.md) | Signatures, SBOM, provenance |
 | [Stability](docs/stability.md) | What a release may change |
 | [Architecture](docs/architecture.md) | How it is built |
