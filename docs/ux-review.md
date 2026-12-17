@@ -100,3 +100,65 @@ engineer in the middle of an incident.
 | --- | --- | --- |
 | The dashboard left most of a tall terminal empty below a short table. | A NEEDS ATTENTION strip lists each unhealthy application's leading finding with its cause (SPEC 4), drawn only in room the table does not need and from findings already computed — no extra request. | What is wrong, and why, is readable from the first screen without opening anything. |
 | Palette entries without a shortcut showed their category in the shortcut column, in the same style as keys. | Keys are drawn in the key style; categories are lower-case words in the muted style. | The right-hand column never makes a category look like something to press, with or without colour. |
+
+# Correlux UX review — 2026-12-17
+
+A third pass, this time as somebody who has just installed Correlux: the
+command line before the first frame, the first frame, the help, and what
+happens when something is wrong. The two earlier reviews looked at the UI in
+the middle of an incident and never at how one gets there. Done by running
+the binary against missing, empty and mistyped configuration and by reading
+the rendered frames; still not a study with real users.
+
+## What a new user meets
+
+- **There is no `init`, and none is needed to start.** `correlux` with a
+  working kubeconfig opens the dashboard with sensible defaults. The gap is
+  the step after: the config file does not exist, nothing creates it, and the
+  only list of options is a code block in the guide.
+- **The first frame explains itself.** Navigation with keys, `? Help` and
+  `Commands Ctrl+P` are on screen. The help lists forty-odd keys in one
+  scroll, ordered by area rather than by what the current screen offers.
+- **Failures before the first frame were the weak part.** A typo in the
+  config was reported as a kubeconfig failure, in the decoder's words; a
+  missing kubeconfig said nothing about where one comes from; a refused read
+  looked like a missing file.
+- **Output is overview first already.** The dashboard row, then WHY, then
+  evidence. What is missing is the same outside the UI: nothing prints a
+  status or a diagnosis to a pipe.
+
+## Implemented
+
+| Problem | Change | Benefit |
+| --- | --- | --- |
+| `correlux doctor` reported `thme: dark` as "kubeconfig … json: unknown field", with the hint to fix the kubeconfig. | A `config` check that names the option, suggests the one meant ("did you mean theme?") and names the file. | The message points at the file that is wrong. |
+| A missing or empty kubeconfig ended at "no contexts found". | The error says where a kubeconfig comes from: `--kubeconfig`, `$KUBECONFIG`, the provider CLIs. | A first run without a cluster ends with a next step. |
+| A read refused by file mode or by security software looked like any other failure. | Recognised on all three platforms, with what to allow and a page listing every file Correlux touches. | The scanner gets a rule instead of being switched off. |
+| An unknown `theme` was replaced by `auto` without a word. | Reported as a config warning, in the UI and in doctor. | A setting somebody believes they have is either honoured or contradicted. |
+| `--help` had no examples, and a wrong command ended without pointing at it. | Examples on the root command, `doctor` and `update`; "Run `correlux --help`" after an unknown command or flag. | The five ways to start are readable without the README. |
+| Shell completion existed and was mentioned nowhere; `--context` completed nothing. | Documented in the README; `--context` completes from the kubeconfig, without contacting a cluster. | Tab works where people expect it. |
+| Doctor did not say which config file was in use. | A `config` line: the path, or "no file; defaults in use". | "Is my config even read?" has an answer. |
+| Every rollout turned the dashboard yellow, a fresh deployment was `down`, and a database with no pod hid in "3 of 4 pods ready". | Health rules of [ADR 37](adr/0037-health-waits-for-a-start-and-names-an-outage.md). | The colour means something again, and the row names what is gone. |
+| The kubectl command was exportable for one open object only, and running one meant leaving the session. | Export from every screen and a kubectl prompt with completion ([ADR 36](adr/0036-kubectl-prompt-and-named-kubeconfig.md)). | The way from Correlux to a shell, a runbook or a colleague is one step. |
+
+## Proposed, not built
+
+Ordered by benefit for a new user against effort. Effort: S is under a day, M
+a few days, L a week or more.
+
+| # | Proposal | Effort | Benefit |
+| --- | --- | --- | --- |
+| 1 | `correlux config init` writes a commented config with every option at its default; `config validate` checks a file without starting; `config path` prints where it is looked for. | M | High. The config becomes discoverable from the tool, and CI can check a shared team config. |
+| 2 | `correlux status [-n ns] [-o json]` and `correlux why <application>`: the dashboard and one diagnosis, printed and exited, with an exit code for "something is down". | L | High. Overview first, details on request, for scripts, CI and people who are not ready for a full-screen tool. It is also the missing half of "what does this tool do?" in a README. |
+| 3 | A first-run line in the status bar ("New here? `?` lists the keys, `Ctrl+P` finds everything") for the first few starts. | S–M | Medium. Needs a small state file beside the config, which is the cost. |
+| 4 | Help ordered by context: the keys of the current screen first, the rest folded below. | M | Medium. Forty keys in one list is the single most intimidating screen. |
+| 5 | `correlux doctor -o json`. | S | Medium. Bug reports and fleet-wide checks; the bug template already asks for doctor's output. |
+| 6 | Notarise the macOS binaries and Authenticode-sign the Windows ones. | M, plus certificates | High where endpoint protection is strict. Behaviour is now documented and quieter, but an unsigned binary reading a credential file is still judged on reputation. |
+| 7 | A streaming pane for the kubectl prompt, so `logs -f` and `get -w` are not declined. | M | Medium. The log view and the timed refresh cover the common cases. |
+| 8 | Show the equivalent kubectl command in every confirmation (scale, restart, delete, cordon, rollback). | S–M | Medium. Teaches kubectl as a side effect and makes a change reproducible in a runbook. |
+| 9 | A word of its own for "scaled to zero" instead of `unknown`, which reads as a problem with Correlux. | S | Low to medium. A wording decision more than a code change. |
+| 10 | Bool flags print as `--read-only[=true|false]` in `--help`. | S | Low. Comes from the flag library's default; needs a custom usage template. |
+| 11 | Namespace completion for `-n`. | S | Low. It would contact the cluster on Tab, which `--context` completion deliberately does not. |
+
+The usability study both earlier reviews asked for is still outstanding, and
+is still the only way to learn which of these matter.
